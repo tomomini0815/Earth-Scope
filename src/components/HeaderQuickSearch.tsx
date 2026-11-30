@@ -164,7 +164,7 @@ export function HeaderQuickSearch() {
           aria-label="国名・首都で検索"
           tabIndex={expanded ? 0 : -1}
           className={cn(
-            "h-full w-full min-w-0 bg-transparent pr-8 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none transition-opacity duration-200",
+            "h-full w-full min-w-0 bg-transparent pr-8 text-base sm:text-xs text-foreground placeholder:text-muted-foreground focus:outline-none transition-opacity duration-200",
             expanded ? "opacity-100" : "opacity-0 pointer-events-none",
           )}
         />
