@@ -63,7 +63,7 @@ export const Route = createFileRoute("/country/$iso3_/regions")({
   notFoundComponent: RegionsNotFound,
 });
 
-type SheetSnap = "peek" | "half" | "full";
+type SheetSnap = "peek" | "half" | "full" | "max";
 
 function CountryRegionsPage() {
   const { country, regionConfig } = Route.useLoaderData();
@@ -91,15 +91,15 @@ function CountryRegionsPage() {
   const [isListSheetOpen, setIsListSheetOpen] = useState(false);
   const [isDesktopListOpen, setIsDesktopListOpen] = useState(false);
 
-  const blockScrollRef = useRef<HTMLDivElement | null>(null);
-  const blockBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const sheetDragRef = useRef<{ startY: number; startTime: number } | null>(null);
+
+  const isDetailOpenMobile = isMobile && sheetSnap !== "peek";
 
   const scrollToMapFocus = () => {
     const el = mapContainerRef.current;
     if (!el) return;
-    const headerOffset = 58; // sticky SiteHeader の高さ分
+    const headerOffset = 8; // モバイル詳細表示時はSiteHeaderを隠すため画面最上部付近へ合わせる
     const top = el.getBoundingClientRect().top + window.scrollY - headerOffset;
     window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   };
@@ -163,17 +163,6 @@ function CountryRegionsPage() {
       .filter((g) => g.items.length > 0);
   }, [regionConfig.blocks, filteredSubdivisions]);
 
-  // 選択中の地方ブロック（または選択した都道府県の所属ブロック）を上部横スクロールバーの中央へ自動スクロール
-  useEffect(() => {
-    const targetKey = activeBlockId !== "all" ? activeBlockId : selectedSub?.blockId ?? "all";
-    const btn = blockBtnRefs.current.get(targetKey);
-    const container = blockScrollRef.current;
-    if (btn && container) {
-      const targetLeft = btn.offsetLeft - container.clientWidth / 2 + btn.clientWidth / 2;
-      container.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
-    }
-  }, [activeBlockId, selectedSub?.blockId]);
-
   const handleSelect = (sub: CountrySubdivision) => {
     setSelectedId(sub.id);
     setIsListSheetOpen(false);
@@ -209,10 +198,11 @@ function CountryRegionsPage() {
     const elapsed = Math.max(1, Date.now() - ds.startTime);
     const velocity = dy / elapsed; // px/ms
 
-    // ほとんど動かしていない場合はタップ扱い（peek ⇄ half ⇄ full 循環）
+    // ほとんど動かしていない場合はタップ扱い（peek → half → full → max → peek 循環）
     if (Math.abs(dy) < 10) {
       setSheetSnap((cur) => {
-        const next: SheetSnap = cur === "peek" ? "half" : cur === "half" ? "full" : "peek";
+        const next: SheetSnap =
+          cur === "peek" ? "half" : cur === "half" ? "full" : cur === "full" ? "max" : "peek";
         if (next === "half") window.setTimeout(scrollToMapFocus, 40);
         if (next === "peek") window.scrollTo({ top: 0, behavior: "smooth" });
         return next;
@@ -220,16 +210,16 @@ function CountryRegionsPage() {
       return;
     }
 
-    // 強めの上スワイプ / 下スワイプ
+    // 強めの上スワイプ / 下スワイプ（4段階：peek ⇄ half ⇄ full ⇄ max）
     if (dy < -45 || velocity < -0.35) {
       setSheetSnap((cur) => {
-        const next: SheetSnap = cur === "peek" ? "half" : "full";
+        const next: SheetSnap = cur === "peek" ? "half" : cur === "half" ? "full" : "max";
         if (next === "half") window.setTimeout(scrollToMapFocus, 40);
         return next;
       });
     } else if (dy > 45 || velocity > 0.35) {
       setSheetSnap((cur) => {
-        const next: SheetSnap = cur === "full" ? "half" : "peek";
+        const next: SheetSnap = cur === "max" ? "full" : cur === "full" ? "half" : "peek";
         if (next === "peek") window.scrollTo({ top: 0, behavior: "smooth" });
         return next;
       });
@@ -250,7 +240,7 @@ function CountryRegionsPage() {
 
   return (
     <div className="min-h-dvh pb-20 sm:pb-12">
-      <SiteHeader />
+      <SiteHeader hiddenOnMobile={isDetailOpenMobile} />
 
       <main className="mx-auto max-w-[1440px] px-2.5 py-2 sm:px-5 sm:py-3 space-y-2">
         {/* 超スリム2段構成ヘッダー＆フィルタバー */}
@@ -281,14 +271,13 @@ function CountryRegionsPage() {
               </h1>
             </div>
 
-            {/* 右端：学習・訪問進捗（モバイルはアイコン＋件数で1行にピタッと収める） */}
+            {/* 右端：学習・訪問進捗（モバイルでもテキスト表示で1行に収める） */}
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <div
                 title={`学習達成 ${learnedSet.size}/${totalCount}`}
                 className="flex items-center gap-1 rounded-full border border-border/70 bg-muted/40 px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px] whitespace-nowrap"
               >
-                <CheckCircle2 className="size-3 text-sky-500 shrink-0" />
-                <span className="hidden sm:inline text-muted-foreground">学習</span>
+                <span className="font-semibold text-sky-600 dark:text-sky-400">学習</span>
                 <span className="font-bold tabular-nums text-foreground">
                   {learnedSet.size}/{totalCount}
                 </span>
@@ -298,8 +287,7 @@ function CountryRegionsPage() {
                 title={`訪問制覇 ${visitedSet.size}/${totalCount}`}
                 className="flex items-center gap-1 rounded-full border border-border/70 bg-muted/40 px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px] whitespace-nowrap"
               >
-                <Plane className="size-3 text-emerald-500 shrink-0" />
-                <span className="hidden sm:inline text-muted-foreground">訪問</span>
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400">訪問</span>
                 <span className="font-bold tabular-nums text-foreground">
                   {visitedSet.size}/{totalCount}
                 </span>
@@ -308,18 +296,11 @@ function CountryRegionsPage() {
             </div>
           </div>
 
-          {/* 2段目：地方ブロックフィルタ（左・自動横スクロール） ／ 一覧ボタン（右端固定） */}
+          {/* 2段目：地方ブロックフィルタ（左） ／ 一覧ボタン（右端固定） */}
           <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-2">
             <div className="relative min-w-0 flex-1">
-              <div
-                ref={blockScrollRef}
-                className="flex items-center gap-1 overflow-x-auto pr-6 sm:pr-0 scrollbar-hide scroll-smooth"
-              >
+              <div className="flex items-center gap-1 overflow-x-auto pr-6 sm:pr-0 scrollbar-hide">
                 <button
-                  ref={(el) => {
-                    if (el) blockBtnRefs.current.set("all", el);
-                    else blockBtnRefs.current.delete("all");
-                  }}
                   type="button"
                   onClick={() => setActiveBlockId("all")}
                   className={cn(
@@ -336,10 +317,6 @@ function CountryRegionsPage() {
                   return (
                     <button
                       key={block.id}
-                      ref={(el) => {
-                        if (el) blockBtnRefs.current.set(block.id, el);
-                        else blockBtnRefs.current.delete(block.id);
-                      }}
                       type="button"
                       onClick={() => setActiveBlockId(isActive ? "all" : block.id)}
                       className={cn(
@@ -464,7 +441,7 @@ function CountryRegionsPage() {
               className={cn(
                 "w-full transition-[height] duration-300 ease-out lg:h-full",
                 isMobile && sheetSnap !== "peek"
-                  ? "h-[42dvh] min-h-[280px]"
+                  ? "h-[47dvh] min-h-[310px]"
                   : "h-[calc(100dvh-17.5rem)] min-h-[320px] max-h-[540px] sm:h-[520px] sm:max-h-none",
               )}
             >
@@ -530,8 +507,10 @@ function CountryRegionsPage() {
               sheetSnap === "peek"
                 ? "64px"
                 : sheetSnap === "half"
-                  ? "44dvh"
-                  : "60dvh",
+                  ? "47dvh"
+                  : sheetSnap === "full"
+                    ? "66dvh"
+                    : "calc(100dvh - 4rem)",
             transform: isDraggingSheet ? `translateY(${Math.max(-140, Math.min(180, sheetDragOffset))}px)` : undefined,
           }}
         >

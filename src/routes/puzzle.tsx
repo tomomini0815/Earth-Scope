@@ -656,12 +656,26 @@ function PuzzlePage() {
   const [activeRegionIso3, setActiveRegionIso3] = useState<string | null>(() =>
     regionParam && getCountryRegionConfig(regionParam) ? regionParam.toUpperCase() : null,
   );
+  const stageBarRef = useRef<HTMLDivElement | null>(null);
+  const regionStageBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
   useEffect(() => {
     if (regionParam && getCountryRegionConfig(regionParam)) {
       setActiveRegionIso3(regionParam.toUpperCase());
     }
   }, [regionParam]);
   const activeRegionConfig = activeRegionIso3 ? getCountryRegionConfig(activeRegionIso3) : undefined;
+
+  // 国内パズルへ遷移した際、ステージ選択バー内の該当国タブ（日本47都道府県など）が見える位置へスクロール
+  useEffect(() => {
+    if (!activeRegionIso3) return;
+    const btn = regionStageBtnRefs.current.get(activeRegionIso3);
+    const bar = stageBarRef.current;
+    if (btn && bar) {
+      const targetLeft = btn.offsetLeft - bar.clientWidth / 2 + btn.clientWidth / 2;
+      bar.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+    }
+  }, [activeRegionIso3]);
 
   const [stageId, setStageId] = useState<StageId>(initialSession.stageId);
   const [blindMode, setBlindMode] = useState(initialSession.blindMode); // 達人モード（ピースの国名・国旗を隠す）
@@ -1625,7 +1639,10 @@ function PuzzlePage() {
         <section className="shrink-0 surface-card px-2 py-1 sm:px-3.5 sm:py-2">
           <div className="flex items-center justify-between gap-2">
             {/* 大陸ステージタブ（スクロールバー非表示で端までスッキリ横フリック） */}
-            <div className="flex items-center gap-1 overflow-x-auto touch-pan-x [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+            <div
+              ref={stageBarRef}
+              className="flex items-center gap-1 overflow-x-auto touch-pan-x [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+            >
               {STAGE_CONFIGS.map((s) => {
                 const active = !activeRegionConfig && s.id === stageId;
                 const recStd = puzzleRecords[`${s.id}-standard`];
@@ -1676,6 +1693,10 @@ function PuzzlePage() {
                 return (
                   <button
                     key={rc.countryIso3}
+                    ref={(el) => {
+                      if (el) regionStageBtnRefs.current.set(rc.countryIso3, el);
+                      else regionStageBtnRefs.current.delete(rc.countryIso3);
+                    }}
                     type="button"
                     onClick={() => setActiveRegionIso3(rc.countryIso3)}
                     className={cn(

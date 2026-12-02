@@ -372,13 +372,13 @@ export function CountryDetail({
           }}
         />
 
-        {/* モバイル・ポップアップ用の閉じる×ボタン（快適なタッチターゲットサイズに最適化） */}
+        {/* ポップアップ・詳細パネル用の閉じる×ボタン（SiteHeaderのz-30より下のz-10に設定） */}
         {onClose && (
           <button
             type="button"
             onClick={onClose}
             aria-label="閉じる"
-            className="absolute top-2.5 right-2.5 z-30 flex size-9 items-center justify-center rounded-full bg-black/80 text-white backdrop-blur-md transition-all hover:bg-black active:scale-90 border border-white/30 shadow-lg cursor-pointer touch-manipulation"
+            className="absolute top-2.5 right-2.5 z-10 flex size-9 items-center justify-center rounded-full bg-black/80 text-white backdrop-blur-md transition-all hover:bg-black active:scale-90 border border-white/30 shadow-lg cursor-pointer touch-manipulation"
           >
             <X className="size-5 stroke-[2.5]" />
           </button>

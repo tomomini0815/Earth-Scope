@@ -631,8 +631,8 @@ export function RegionPuzzleBoard({ config }: Props) {
                 )}
               </div>
 
-              {/* PC・タブレット用：地図上部中央の進捗＆タイマーHUD */}
-              <div className="hidden md:flex pointer-events-auto absolute left-1/2 -translate-x-1/2 items-center gap-2 bg-background/90 backdrop-blur-md border border-border/75 px-3 h-9 lg:h-10 rounded-xl shadow-sm shrink-0">
+              {/* PC・タブレット用：地図上部中央の進捗＆タイマーHUD（flex配置で左タブと絶対に重ならない） */}
+              <div className="hidden md:flex pointer-events-auto items-center gap-2 bg-background/90 backdrop-blur-md border border-border/75 px-3 h-9 lg:h-10 rounded-xl shadow-sm shrink-0">
                 <span className="text-xs font-black text-sky-600 dark:text-sky-400 tabular-nums">
                   {placedIds.size}/{totalCount}
                 </span>

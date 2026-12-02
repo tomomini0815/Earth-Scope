@@ -1037,12 +1037,12 @@ function MiniProgressRow({
   colorClass: string;
 }) {
   return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span className="font-medium text-muted-foreground">{label}</span>
-        <div className="flex items-center gap-1.5">
-          <span className="font-mono font-bold text-foreground">{valueText}</span>
-          <span className="rounded bg-secondary px-1.5 py-0.2 text-[10px] font-bold text-foreground">
+    <div className="space-y-1 min-w-0">
+      <div className="flex items-center justify-between gap-1.5 text-[11px] leading-none">
+        <span className="font-medium text-muted-foreground whitespace-nowrap truncate">{label}</span>
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="font-mono font-bold text-foreground whitespace-nowrap">{valueText}</span>
+          <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-bold text-foreground whitespace-nowrap shrink-0">
             {rankText}
           </span>
         </div>
@@ -1057,7 +1057,7 @@ function MiniProgressRow({
   );
 }
 
-/** 地図横パネル：基本タブ用（世界順位ミニバー・2列コンパクトレイアウト） */
+/** 地図横パネル：基本タブ用（世界順位ミニバー・モバイルは1列2行構成、PCは2列コンパクト） */
 export function CompactBasicVisual({
   country,
   stats,
@@ -1067,14 +1067,14 @@ export function CompactBasicVisual({
 }) {
   return (
     <div className="rounded-xl border border-border/70 bg-muted/30 p-2.5 space-y-2">
-      <div className="flex items-center justify-between">
-        <span className="flex items-center gap-1.5 text-xs font-bold text-foreground">
-          <BarChart3 className="size-3.5 text-sky-500" />
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-xs font-bold text-foreground whitespace-nowrap">
+          <BarChart3 className="size-3.5 text-sky-500 shrink-0" />
           世界ランキング位置（全{stats.totalCountries}ヵ国）
         </span>
-        <span className="text-[10px] text-muted-foreground">バーが長いほど上位</span>
+        <span className="text-[10px] text-muted-foreground whitespace-nowrap shrink-0">長いほど上位</span>
       </div>
-      <div className="grid grid-cols-2 gap-x-2.5 sm:gap-x-3 gap-y-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-2">
         <MiniProgressRow
           label="国土面積"
           valueText={formatCompactArea(country.basic.area)}

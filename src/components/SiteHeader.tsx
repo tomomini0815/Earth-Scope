@@ -9,9 +9,15 @@ const nav = [
   { to: "/mypage", label: "マイページ" },
 ] as const;
 
-export function SiteHeader() {
+export function SiteHeader({ hiddenOnMobile }: { hiddenOnMobile?: boolean }) {
   return (
-    <header className="sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-md">
+    <header
+      className={
+        hiddenOnMobile
+          ? "hidden sm:block sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-md"
+          : "sticky top-0 z-30 border-b border-border bg-background/90 backdrop-blur-md"
+      }
+    >
       <div className="mx-auto flex max-w-[1600px] w-full items-center justify-between gap-4 px-4 py-2.5 sm:px-6 sm:py-3 lg:px-8">
         {/* ロゴ — モバイルでは小さく、デスクトップで通常サイズ */}
         <Link to="/" className="flex items-center gap-2 sm:gap-3 font-display group min-w-0">

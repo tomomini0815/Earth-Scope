@@ -71,7 +71,7 @@ export const Route = createFileRoute("/")({
 });
 
 type FilterType = ContinentId | "all" | "microstates" | "visited";
-type SheetSnap = "peek" | "half" | "full";
+type SheetSnap = "peek" | "half" | "full" | "max";
 
 function Index() {
   const navigate = useNavigate();
@@ -83,8 +83,6 @@ function Index() {
   const [sheetDragOffset, setSheetDragOffset] = useState(0);
   const [isDraggingSheet, setIsDraggingSheet] = useState(false);
 
-  const filterScrollRef = useRef<HTMLDivElement | null>(null);
-  const filterBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const mapSectionRef = useRef<HTMLDivElement | null>(null);
   const sheetDragRef = useRef<{ startY: number; startTime: number } | null>(null);
 
@@ -110,24 +108,15 @@ function Index() {
 
   const rate = Math.round((learned.length / countries.length) * 100);
 
+  const isDetailOpenMobile = isMobile && !!selected && sheetSnap !== "peek";
+
   const scrollToMapFocus = () => {
     const el = mapSectionRef.current;
     if (!el) return;
-    const headerOffset = 58; // sticky SiteHeader の高さ分
+    const headerOffset = 8; // モバイル詳細表示時はSiteHeaderを隠すため画面最上部付近へ合わせる
     const top = el.getBoundingClientRect().top + window.scrollY - headerOffset;
     window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   };
-
-  // 大陸フィルターまたは選択中の国の所属大陸を上部横スクロールバーの中央へ自動スクロール
-  useEffect(() => {
-    const targetKey = filter !== "all" ? filter : selected?.continent ?? "all";
-    const btn = filterBtnRefs.current.get(targetKey);
-    const container = filterScrollRef.current;
-    if (btn && container) {
-      const targetLeft = btn.offsetLeft - container.clientWidth / 2 + btn.clientWidth / 2;
-      container.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
-    }
-  }, [filter, selected?.continent]);
 
   const select = (mapId: string) => {
     setSelectedMapId(mapId);
@@ -172,7 +161,8 @@ function Index() {
 
     if (Math.abs(dy) < 10) {
       setSheetSnap((cur) => {
-        const next: SheetSnap = cur === "peek" ? "half" : cur === "half" ? "full" : "peek";
+        const next: SheetSnap =
+          cur === "peek" ? "half" : cur === "half" ? "full" : cur === "full" ? "max" : "peek";
         if (next === "half") window.setTimeout(scrollToMapFocus, 40);
         if (next === "peek") window.scrollTo({ top: 0, behavior: "smooth" });
         return next;
@@ -182,13 +172,13 @@ function Index() {
 
     if (dy < -45 || velocity < -0.35) {
       setSheetSnap((cur) => {
-        const next: SheetSnap = cur === "peek" ? "half" : "full";
+        const next: SheetSnap = cur === "peek" ? "half" : cur === "half" ? "full" : "max";
         if (next === "half") window.setTimeout(scrollToMapFocus, 40);
         return next;
       });
     } else if (dy > 45 || velocity > 0.35) {
       setSheetSnap((cur) => {
-        const next: SheetSnap = cur === "full" ? "half" : "peek";
+        const next: SheetSnap = cur === "max" ? "full" : cur === "full" ? "half" : "peek";
         if (next === "peek") window.scrollTo({ top: 0, behavior: "smooth" });
         return next;
       });
@@ -243,7 +233,7 @@ function Index() {
 
   return (
     <div className="min-h-screen">
-      <SiteHeader />
+      <SiteHeader hiddenOnMobile={isDetailOpenMobile} />
       <main className="mx-auto max-w-[1600px] w-full px-4 pt-2.5 pb-4 sm:px-6 sm:pt-3 sm:pb-6 lg:px-8">
         {/* コンパクトヘッダー：タイトルと学習進捗を1行に統合 */}
         <section className="mb-2.5 flex flex-col gap-1.5 md:flex-row md:items-center md:justify-between md:gap-4">
@@ -264,17 +254,10 @@ function Index() {
           </div>
         </section>
 
-        {/* 大陸 & 小国フィルター — モバイルで横スクロール（自動追従）、デスクトップでラップ */}
+        {/* 大陸 & 小国フィルター — モバイルで横スクロール、デスクトップでラップ */}
         <div className="mb-2.5 -mx-4 sm:mx-0">
-          <div
-            ref={filterScrollRef}
-            className="flex gap-1.5 overflow-x-auto scrollbar-hide scroll-smooth px-4 sm:px-0 pb-0.5 sm:pb-0 sm:flex-wrap"
-          >
+          <div className="flex gap-1.5 overflow-x-auto scrollbar-hide px-4 sm:px-0 pb-0.5 sm:pb-0 sm:flex-wrap">
             <button
-              ref={(el) => {
-                if (el) filterBtnRefs.current.set("all", el);
-                else filterBtnRefs.current.delete("all");
-              }}
               onClick={() => setFilter("all")}
               className={cn(
                 "shrink-0 rounded-full border border-border px-2.5 py-1 text-xs font-medium transition-all active:scale-95 touch-manipulation",
@@ -286,10 +269,6 @@ function Index() {
             {CONTINENTS.map((c) => (
               <button
                 key={c.id}
-                ref={(el) => {
-                  if (el) filterBtnRefs.current.set(c.id, el);
-                  else filterBtnRefs.current.delete(c.id);
-                }}
                 onClick={() => setFilter(c.id)}
                 className={cn(
                   "shrink-0 flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs font-medium transition-all active:scale-95 touch-manipulation",
@@ -302,10 +281,6 @@ function Index() {
             ))}
             {/* 小国・島国専用フィルター */}
             <button
-              ref={(el) => {
-                if (el) filterBtnRefs.current.set("microstates", el);
-                else filterBtnRefs.current.delete("microstates");
-              }}
               onClick={() => setFilter("microstates")}
               className={cn(
                 "shrink-0 flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs font-medium transition-all active:scale-95 touch-manipulation",
@@ -319,10 +294,6 @@ function Index() {
             {/* 訪問した国（渡航歴）フィルター */}
             {visited.length > 0 && (
               <button
-                ref={(el) => {
-                  if (el) filterBtnRefs.current.set("visited", el);
-                  else filterBtnRefs.current.delete("visited");
-                }}
                 onClick={() => setFilter("visited")}
                 className={cn(
                   "shrink-0 flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs font-medium transition-all active:scale-95 touch-manipulation cursor-pointer",
@@ -347,7 +318,7 @@ function Index() {
             className={cn(
               "transition-[height] duration-300 ease-out md:h-[clamp(560px,calc(100vh-165px),740px)]",
               isMobile && selected && sheetSnap !== "peek"
-                ? "h-[43dvh] min-h-[300px]"
+                ? "h-[47dvh] min-h-[310px]"
                 : "h-[58dvh] min-h-[420px] sm:h-[480px]",
             )}
           >
@@ -645,8 +616,10 @@ function Index() {
               sheetSnap === "peek"
                 ? "auto"
                 : sheetSnap === "half"
-                  ? "45dvh"
-                  : "60dvh",
+                  ? "47dvh"
+                  : sheetSnap === "full"
+                    ? "66dvh"
+                    : "calc(100dvh - 4rem)",
             minHeight: sheetSnap === "peek" ? "64px" : undefined,
             transform: isDraggingSheet ? `translateY(${Math.max(-140, Math.min(180, sheetDragOffset))}px)` : undefined,
           }}
