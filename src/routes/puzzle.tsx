@@ -58,13 +58,26 @@ import { MICROSTATES } from "@/data/microstates";
 import { MICROSTATE_SILHOUETTES } from "@/data/microstateSilhouettes";
 import { continentLabel, type ContinentId, type Country } from "@/data/types";
 import { SiteHeader } from "@/components/SiteHeader";
+import { CountryDetail } from "@/components/CountryDetail";
 import { FlagImage } from "@/components/FlagImage";
+import { RegionPuzzleBoard } from "@/components/RegionPuzzleBoard";
+import { COUNTRY_REGIONS, getCountryRegionConfig } from "@/data/regions";
 import { Button } from "@/components/ui/button";
+import { Drawer, DrawerContent } from "@/components/ui/drawer";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Progress } from "@/components/ui/progress";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useProgress } from "@/stores/progress";
 import { cn } from "@/lib/utils";
 
+type PuzzleSearch = {
+  region?: string | undefined;
+};
+
 export const Route = createFileRoute("/puzzle")({
+  validateSearch: (search: Record<string, unknown>): PuzzleSearch => ({
+    region: typeof search["region"] === "string" ? search["region"] : undefined,
+  }),
   head: () => ({
     meta: [
       { title: "世界地図ジグソーパズル - 国の形と位置を体感マスター | EarthScope" },
@@ -90,7 +103,7 @@ const BOARD_3D_HEIGHT = 600;
 const GLOBE_CX = BOARD_3D_WIDTH / 2;
 const GLOBE_CY = BOARD_3D_HEIGHT / 2;
 const GLOBE_BASE_RADIUS = 266;
-const MAX_MAP_ZOOM = 16;
+const MAX_MAP_ZOOM = 40;
 const SNAP_BASE_RADIUS = 48;
 const SNAP_TOUCH_RADIUS = 64;
 /** タッチ操作時、指でピースと地図が隠れないよう指の上方64pxに照準をオフセット */
@@ -635,7 +648,20 @@ function persistPuzzleSession(session: SavedPuzzleSession) {
 }
 
 function PuzzlePage() {
+  const { region: regionParam } = Route.useSearch();
+  const isMobile = useIsMobile();
   const initialSession = useMemo(() => getInitialPuzzleSession(), []);
+  const [detailCountry, setDetailCountry] = useState<Country | null>(null);
+
+  const [activeRegionIso3, setActiveRegionIso3] = useState<string | null>(() =>
+    regionParam && getCountryRegionConfig(regionParam) ? regionParam.toUpperCase() : null,
+  );
+  useEffect(() => {
+    if (regionParam && getCountryRegionConfig(regionParam)) {
+      setActiveRegionIso3(regionParam.toUpperCase());
+    }
+  }, [regionParam]);
+  const activeRegionConfig = activeRegionIso3 ? getCountryRegionConfig(activeRegionIso3) : undefined;
 
   const [stageId, setStageId] = useState<StageId>(initialSession.stageId);
   const [blindMode, setBlindMode] = useState(initialSession.blindMode); // 達人モード（ピースの国名・国旗を隠す）
@@ -1601,7 +1627,7 @@ function PuzzlePage() {
             {/* 大陸ステージタブ（スクロールバー非表示で端までスッキリ横フリック） */}
             <div className="flex items-center gap-1 overflow-x-auto touch-pan-x [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
               {STAGE_CONFIGS.map((s) => {
-                const active = s.id === stageId;
+                const active = !activeRegionConfig && s.id === stageId;
                 const recStd = puzzleRecords[`${s.id}-standard`];
                 const recMst = puzzleRecords[`${s.id}-master`];
                 const recAll = puzzleRecords[s.id];
@@ -1612,6 +1638,9 @@ function PuzzlePage() {
                     key={s.id}
                     type="button"
                     onClick={() => {
+                      if (activeRegionConfig) {
+                        setActiveRegionIso3(null);
+                      }
                       if (s.id !== stageId) {
                         startNewGame(s.id);
                       }
@@ -1625,6 +1654,43 @@ function PuzzlePage() {
                   >
                     <StageIcon className="size-3.5 shrink-0" />
                     <span>{s.label}</span>
+                    {hasClear && (
+                      <Star
+                        className={cn(
+                          "size-3 shrink-0 fill-current",
+                          active ? "text-white" : "text-amber-500",
+                        )}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+
+              {/* 国内（都道府県・州）パズルステージ */}
+              <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-border/80 shrink-0" />
+              {Object.values(COUNTRY_REGIONS).map((rc) => {
+                const c = byIso3(rc.countryIso3);
+                const active = activeRegionConfig?.countryIso3 === rc.countryIso3;
+                const keyPrefix = `region-${rc.countryIso3.toLowerCase()}-`;
+                const hasClear = Object.keys(puzzleRecords).some((k) => k.startsWith(keyPrefix));
+                return (
+                  <button
+                    key={rc.countryIso3}
+                    type="button"
+                    onClick={() => setActiveRegionIso3(rc.countryIso3)}
+                    className={cn(
+                      "flex items-center gap-1.5 px-2.5 py-1 h-7 sm:h-8 rounded-lg text-[11px] sm:text-xs font-bold transition-all shrink-0 cursor-pointer border active:scale-95",
+                      active
+                        ? "bg-sky-600 text-white border-sky-600 shadow-2xs"
+                        : "bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30 hover:bg-sky-500/20",
+                    )}
+                  >
+                    {c && <FlagImage flag={c.flag} size="xs" className="rounded-xs shrink-0" />}
+                    <span>
+                      {c?.nameJa ?? rc.countryIso3}
+                      {rc.subdivisions.length}
+                      {rc.unitLabel}
+                    </span>
                     {hasClear && (
                       <Star
                         className={cn(
@@ -1669,7 +1735,10 @@ function PuzzlePage() {
           </div>
         </section>
 
-        {/* 2. メイン領域：モバイルは1画面完結、PCは地図とピース一覧の高さを完全一致 */}
+        {/* 2. メイン領域：国内パズル選択時は RegionPuzzleBoard、それ以外は世界地図パズル */}
+        {activeRegionConfig ? (
+          <RegionPuzzleBoard config={activeRegionConfig} />
+        ) : (
         <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 gap-1.5 sm:gap-2.5 lg:gap-3 lg:items-stretch">
           {/* 左／上：大型白地図パズルボード */}
           <div className="flex-1 min-h-[210px] lg:flex-none lg:col-span-8 lg:h-[636px] surface-card p-1 sm:p-2 relative overflow-hidden flex flex-col">
@@ -2057,8 +2126,10 @@ function PuzzlePage() {
                       y: (pts[0]!.y + pts[1]!.y) / 2,
                     };
                     const pinch = boardPinchRef.current;
-                    const ratio = dist / pinch.initialDistance;
-                    const nextZoom = Math.max(1, Math.min(MAX_MAP_ZOOM, Math.round(pinch.initialZoom * ratio * 100) / 100));
+                    // 指ピンチの感度を向上（1回のピンチ操作で極小国までしっかり拡大・縮小できるように）
+                    const rawRatio = dist / Math.max(1, pinch.initialDistance);
+                    const boostedRatio = Math.pow(rawRatio, 1.35);
+                    const nextZoom = Math.max(1, Math.min(MAX_MAP_ZOOM, Math.round(pinch.initialZoom * boostedRatio * 100) / 100));
 
                     const dx = center.x - pinch.initialCenter.x;
                     const dy = center.y - pinch.initialCenter.y;
@@ -2075,6 +2146,8 @@ function PuzzlePage() {
                       ]);
                     } else {
                       const rect = boardSvgRef.current.getBoundingClientRect();
+                      const scaleX0 = (BOARD_WIDTH / pinch.initialZoom) / Math.max(1, rect.width);
+                      const scaleY0 = (BOARD_HEIGHT / pinch.initialZoom) / Math.max(1, rect.height);
                       const scaleX = (BOARD_WIDTH / nextZoom) / Math.max(1, rect.width);
                       const scaleY = (BOARD_HEIGHT / nextZoom) / Math.max(1, rect.height);
                       if (nextZoom <= 1.02) {
@@ -2082,9 +2155,14 @@ function PuzzlePage() {
                         setIsRegionZoomActive(false);
                       } else {
                         setIsRegionZoomActive(false);
+                        // 2本指の中点（フォーカス位置）が逃げずにそのまま拡大縮小されるようパン補正
+                        const focalOffsetX = pinch.initialCenter.x - (rect.left + rect.width / 2);
+                        const focalOffsetY = pinch.initialCenter.y - (rect.top + rect.height / 2);
+                        const zoomPanAdjustX = focalOffsetX * (scaleX - scaleX0);
+                        const zoomPanAdjustY = focalOffsetY * (scaleY - scaleY0);
                         setMapPan({
-                          x: pinch.initialPan.x + dx * scaleX,
-                          y: pinch.initialPan.y + dy * scaleY,
+                          x: pinch.initialPan.x + dx * scaleX + zoomPanAdjustX,
+                          y: pinch.initialPan.y + dy * scaleY + zoomPanAdjustY,
                         });
                       }
                     }
@@ -2532,35 +2610,19 @@ function PuzzlePage() {
 
               {/* 直近に配置した国のスリム通知ピル（地図左下、右下のズームバーと重ならない位置） */}
               {lastPlacedCountry && !isCleared && (
-                <div className="absolute bottom-1.5 lg:bottom-2 left-1.5 lg:left-2 max-w-[calc(100%-10.25rem)] lg:max-w-md z-10 rounded-xl bg-background/92 backdrop-blur-md border border-border px-2 py-1 text-foreground shadow-md flex items-center justify-between gap-1.5 animate-in fade-in slide-in-from-bottom-1 duration-200">
-                  <div className="flex items-center gap-1 min-w-0">
+                <div className="absolute bottom-1.5 lg:bottom-2 left-1.5 lg:left-2 max-w-[calc(100%-10.25rem)] lg:max-w-md z-10 rounded-xl bg-background/92 backdrop-blur-md border border-border px-2.5 py-1.5 text-foreground shadow-md flex items-center justify-between gap-2 animate-in fade-in slide-in-from-bottom-1 duration-200">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <FlagImage flag={lastPlacedCountry.flag} size="sm" className="shrink-0" />
-                    <span className="text-[11px] font-black text-emerald-600 dark:text-emerald-400 shrink-0">✓</span>
-                    <span className="text-[11px] sm:text-xs font-bold truncate">{lastPlacedCountry.nameJa}</span>
+                    <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 shrink-0">✓</span>
+                    <span className="text-xs sm:text-sm font-bold truncate">{lastPlacedCountry.nameJa}</span>
                   </div>
-                  <Link
-                    to="/country/$iso3"
-                    params={{ iso3: lastPlacedCountry.iso3 }}
-                    search={{ from: "puzzle" }}
-                    onClick={() => {
-                      persistPuzzleSession({
-                        stageId,
-                        blindMode,
-                        shuffledIso3s,
-                        placedIso3s: Array.from(placedIso3s),
-                        selectedIso3,
-                        elapsedMs: isRunning ? Date.now() - startTimeRef.current : elapsedMs,
-                        mistakesCount,
-                        hintsUsedCount,
-                        combo,
-                        lastPlacedIso3: lastPlacedCountry.iso3,
-                        isCleared,
-                      });
-                    }}
-                    className="text-[10px] sm:text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 text-sky-600 dark:text-sky-300 shrink-0 active:scale-95"
+                  <button
+                    type="button"
+                    onClick={() => setDetailCountry(lastPlacedCountry)}
+                    className="text-xs font-bold px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-600 dark:text-sky-300 shrink-0 active:scale-95 cursor-pointer touch-manipulation"
                   >
                     詳細↗
-                  </Link>
+                  </button>
                 </div>
               )}
 
@@ -2859,6 +2921,7 @@ function PuzzlePage() {
             )}
           </div>
         </div>
+        )}
       </main>
 
       {/* モバイル・タブレット向け：ピース一覧＆検索ボトムシート */}
@@ -3049,6 +3112,40 @@ function PuzzlePage() {
             <div className="w-0.5 h-8 bg-gradient-to-b from-sky-400/80 to-transparent mt-0.5" />
           )}
         </div>
+      )}
+
+      {/* 世界パズル：国詳細のその場表示（モバイルは下から Drawer、PC・タブレットは右から Sheet） */}
+      {isMobile ? (
+        <Drawer open={!!detailCountry} onOpenChange={(open) => !open && setDetailCountry(null)}>
+          <DrawerContent className="max-h-[88dvh]">
+            {detailCountry && (
+              <div className="overflow-y-auto max-h-[82dvh]">
+                <CountryDetail
+                  key={detailCountry.iso3}
+                  country={detailCountry}
+                  compact
+                  onClose={() => setDetailCountry(null)}
+                />
+              </div>
+            )}
+          </DrawerContent>
+        </Drawer>
+      ) : (
+        <Sheet open={!!detailCountry} onOpenChange={(open) => !open && setDetailCountry(null)}>
+          <SheetContent side="right" className="p-0 w-full sm:max-w-lg flex flex-col [&>button]:hidden">
+            <SheetTitle className="sr-only">
+              {detailCountry ? `${detailCountry.nameJa}の詳細` : "国の詳細"}
+            </SheetTitle>
+            {detailCountry && (
+              <CountryDetail
+                key={detailCountry.iso3}
+                country={detailCountry}
+                compact
+                onClose={() => setDetailCountry(null)}
+              />
+            )}
+          </SheetContent>
+        </Sheet>
       )}
     </div>
   );

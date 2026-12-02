@@ -15,6 +15,7 @@ import { Route as MypageRouteImport } from './routes/mypage'
 import { Route as PuzzleRouteImport } from './routes/puzzle'
 import { Route as QuizRouteImport } from './routes/quiz'
 import { Route as CountryIso3RouteImport } from './routes/country.$iso3'
+import { Route as CountryIso3RegionsRouteImport } from './routes/country.$iso3_.regions'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -46,6 +47,11 @@ const CountryIso3Route = CountryIso3RouteImport.update({
   path: '/country/$iso3',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CountryIso3RegionsRoute = CountryIso3RegionsRouteImport.update({
+  id: '/country/$iso3_/regions',
+  path: '/country/$iso3/regions',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -54,6 +60,7 @@ export interface FileRoutesByFullPath {
   '/puzzle': typeof PuzzleRoute
   '/quiz': typeof QuizRoute
   '/country/$iso3': typeof CountryIso3Route
+  '/country/$iso3/regions': typeof CountryIso3RegionsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -62,6 +69,7 @@ export interface FileRoutesByTo {
   '/puzzle': typeof PuzzleRoute
   '/quiz': typeof QuizRoute
   '/country/$iso3': typeof CountryIso3Route
+  '/country/$iso3/regions': typeof CountryIso3RegionsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -71,13 +79,27 @@ export interface FileRoutesById {
   '/puzzle': typeof PuzzleRoute
   '/quiz': typeof QuizRoute
   '/country/$iso3': typeof CountryIso3Route
+  '/country/$iso3_/regions': typeof CountryIso3RegionsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/compare' | '/mypage' | '/puzzle' | '/quiz' | '/country/$iso3'
+    | '/'
+    | '/compare'
+    | '/mypage'
+    | '/puzzle'
+    | '/quiz'
+    | '/country/$iso3'
+    | '/country/$iso3/regions'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/compare' | '/mypage' | '/puzzle' | '/quiz' | '/country/$iso3'
+  to:
+    | '/'
+    | '/compare'
+    | '/mypage'
+    | '/puzzle'
+    | '/quiz'
+    | '/country/$iso3'
+    | '/country/$iso3/regions'
   id:
     | '__root__'
     | '/'
@@ -86,6 +108,7 @@ export interface FileRouteTypes {
     | '/puzzle'
     | '/quiz'
     | '/country/$iso3'
+    | '/country/$iso3_/regions'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -95,6 +118,7 @@ export interface RootRouteChildren {
   PuzzleRoute: typeof PuzzleRoute
   QuizRoute: typeof QuizRoute
   CountryIso3Route: typeof CountryIso3Route
+  CountryIso3RegionsRoute: typeof CountryIso3RegionsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -141,6 +165,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CountryIso3RouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/country/$iso3_/regions': {
+      id: '/country/$iso3_/regions'
+      path: '/country/$iso3/regions'
+      fullPath: '/country/$iso3/regions'
+      preLoaderRoute: typeof CountryIso3RegionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -151,6 +182,7 @@ const rootRouteChildren: RootRouteChildren = {
   PuzzleRoute: PuzzleRoute,
   QuizRoute: QuizRoute,
   CountryIso3Route: CountryIso3Route,
+  CountryIso3RegionsRoute: CountryIso3RegionsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

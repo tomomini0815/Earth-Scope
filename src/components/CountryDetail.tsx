@@ -8,6 +8,7 @@ import {
   BookmarkCheck,
   Building2,
   Check,
+  ChevronRight,
   Clock,
   CloudSun,
   Coins,
@@ -28,7 +29,6 @@ import {
   MapPin,
   Maximize2,
   Mountain,
-  Pin,
   Plane,
   Radio,
   Scale,
@@ -74,6 +74,7 @@ import { getCountryStats } from "@/data/countryStats";
 import { continentLabel, type Country, type ExamLevel } from "@/data/types";
 import { EXAM_LEVELS, EXAM_LEVEL_MAP, getExamPointsByLevel } from "@/data/examPointsByLevel";
 import { getCountryPhoto } from "@/data/countryPhotos";
+import { getCountryRegionConfig } from "@/data/regions";
 import { useProgress } from "@/stores/progress";
 import { cn } from "@/lib/utils";
 
@@ -188,19 +189,42 @@ function Chips({ items }: { items: string[] }) {
 export function CountryDetail({
   country,
   compact,
+  inSheet,
   isPreview,
   onClose,
+  activeTab: controlledTab,
+  onTabChange,
 }: {
   country: Country;
   compact?: boolean;
+  inSheet?: boolean;
   isPreview?: boolean;
   onClose?: () => void;
+  activeTab?: string;
+  onTabChange?: (tab: string) => void;
 }) {
   const learned = useProgress((s) => s.learned.includes(country.iso3));
   const favorite = useProgress((s) => s.favorites.includes(country.iso3));
+  const learnedRegions = useProgress((s) => s.learnedRegions ?? []);
+  const visitedRegions = useProgress((s) => s.visitedRegions ?? []);
   const toggleLearned = useProgress((s) => s.toggleLearned);
   const toggleFavorite = useProgress((s) => s.toggleFavorite);
-  const [activeTab, setActiveTab] = useState("basic");
+  const regionConfig = useMemo(() => getCountryRegionConfig(country.iso3), [country.iso3]);
+  const regionProgress = useMemo(() => {
+    if (!regionConfig) return null;
+    const ids = new Set(regionConfig.subdivisions.map((s) => s.id));
+    return {
+      total: regionConfig.subdivisions.length,
+      learned: learnedRegions.filter((id) => ids.has(id)).length,
+      visited: visitedRegions.filter((id) => ids.has(id)).length,
+    };
+  }, [regionConfig, learnedRegions, visitedRegions]);
+  const [internalTab, setInternalTab] = useState("basic");
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = (tab: string) => {
+    setInternalTab(tab);
+    onTabChange?.(tab);
+  };
   const [swipeDir, setSwipeDir] = useState<"left" | "right" | null>(null);
   const [examLevel, setExamLevel] = useState<ExamLevel | "all">("junior");
 
@@ -310,8 +334,8 @@ export function CountryDetail({
       : `日本の約 ${(country.society.population / JAPAN_POP * 100).toFixed(1)} %（日本の約 1/${Math.max(1, Math.round(JAPAN_POP / Math.max(1, country.society.population)))}）`;
 
   return (
-    <div className="flex h-full flex-col">
-      {/* ホバープレビュー / 選択固定ステータスバナー（高さ統一で切替時のガタつきを防止） */}
+    <div className={cn("flex flex-col", !inSheet && "h-full")}>
+      {/* ホバープレビューバナー（PCホバー時のみ表示） */}
       {isPreview ? (
         <div className="flex h-8 shrink-0 items-center justify-between px-4 bg-sky-500/10 border-b border-sky-500/20 text-sky-500 dark:text-sky-400 text-xs font-semibold">
           <span className="flex items-center gap-1.5">
@@ -321,14 +345,6 @@ export function CountryDetail({
           <span className="text-[11px] text-muted-foreground font-normal">
             地図をタップして固定 ➜
           </span>
-        </div>
-      ) : compact ? (
-        <div className="flex h-8 shrink-0 items-center justify-between px-4 bg-emerald-500/10 border-b border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-medium">
-          <span className="flex items-center gap-1.5">
-            <Pin className="size-3.5" />
-            <span>選択・固定中</span>
-          </span>
-          <span className="text-[10px] text-muted-foreground">学習・クイズ対象</span>
         </div>
       ) : null}
 
@@ -453,18 +469,65 @@ export function CountryDetail({
         </div>
       </div>
 
+      {/* 対応国向け：都道府県・州マップへのズームインCTAバナー */}
+      {regionConfig && regionProgress && (
+        <div className={cn("shrink-0 border-b border-border/70", compact ? "px-3 py-2" : "px-4 py-3")}>
+          <Link
+            to="/country/$iso3/regions"
+            params={{ iso3: country.iso3.toLowerCase() }}
+            className={cn(
+              "group flex items-center justify-between gap-3 rounded-xl border border-sky-500/30 bg-gradient-to-r from-sky-500/10 via-cyan-500/10 to-teal-500/10 transition-all hover:border-sky-500/60 hover:from-sky-500/15 hover:to-teal-500/15",
+              compact ? "px-3 py-2" : "px-4 py-3",
+            )}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex size-8 sm:size-9 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                <MapPin className="size-4 sm:size-4.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs sm:text-sm font-extrabold text-foreground">
+                    {country.nameJa}の{regionProgress.total}
+                    {regionConfig.unitLabel}マップを探検
+                  </span>
+                  <Badge
+                    variant="secondary"
+                    className="bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-bold px-1.5 py-0"
+                  >
+                    詳細ズーム
+                  </Badge>
+                </div>
+                {!compact && (
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    学習達成 {regionProgress.learned}/{regionProgress.total} ・ 訪問制覇 {regionProgress.visited}/
+                    {regionProgress.total}
+                  </p>
+                )}
+              </div>
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-bold text-sky-600 dark:text-sky-400 group-hover:translate-x-0.5 transition-transform">
+              開く
+              <ChevronRight className="size-4" />
+            </span>
+          </Link>
+        </div>
+      )}
+
       <Tabs
         value={activeTab}
         onValueChange={(v) => {
           setSwipeDir(null);
           setActiveTab(v);
         }}
-        className="flex-1 min-h-0 overflow-hidden flex flex-col"
+        className={cn("flex flex-col", !inSheet && "flex-1 min-h-0 overflow-hidden")}
       >
-        {/* レスポンシブ最適化タブナビゲーション */}
+        {/* レスポンシブ最適化タブナビゲーション（シート内ではスクロール時に最上部へSticky固定） */}
         <div
           ref={tabScrollContainerRef}
-          className="overflow-x-auto px-3 sm:px-4 pt-2 pb-1.5 scrollbar-hide shrink-0"
+          className={cn(
+            "overflow-x-auto px-3 sm:px-4 pt-2 pb-1.5 scrollbar-hide shrink-0",
+            inSheet && "sticky top-0 z-20 bg-background/95 backdrop-blur-md border-b border-border/50",
+          )}
         >
           <TabsList
             className="p-1 gap-1 rounded-2xl bg-muted/80 dark:bg-muted/40 border border-border/50 h-auto flex w-full min-w-max justify-stretch"
@@ -504,7 +567,11 @@ export function CountryDetail({
           onTouchEnd={handleContentTouchEnd}
           className={cn(
             "text-sm leading-relaxed touch-pan-y",
-            compact ? "flex-1 min-h-0 overflow-y-auto p-3" : "p-3 sm:p-5 space-y-4 sm:space-y-6",
+            inSheet
+              ? "p-3 pb-6"
+              : compact
+                ? "flex-1 min-h-0 overflow-y-auto p-3"
+                : "p-3 sm:p-5 space-y-4 sm:space-y-6",
             swipeDir === "left" && "animate-in fade-in slide-in-from-right-3 duration-200",
             swipeDir === "right" && "animate-in fade-in slide-in-from-left-3 duration-200",
           )}

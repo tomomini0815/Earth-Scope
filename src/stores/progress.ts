@@ -92,6 +92,10 @@ type ProgressState = {
   visited: string[]; // iso3
   visitedDetails: Record<string, VisitedRecord>; // iso3 -> VisitedRecord
 
+  // 都道府県・州などの地域学習・訪問制覇記録
+  learnedRegions: string[]; // regionId (e.g. "jp-01")
+  visitedRegions: string[]; // regionId (e.g. "jp-13")
+
   // 学習時間の追跡
   totalStudySeconds: number;
   todayStudySeconds: number;
@@ -107,6 +111,8 @@ type ProgressState = {
   toggleLearned: (iso3: string) => void;
   toggleFavorite: (iso3: string) => void;
   toggleVisited: (iso3: string) => void;
+  toggleRegionLearned: (regionId: string) => void;
+  toggleRegionVisited: (regionId: string) => void;
   setVisitedRecord: (iso3: string, data: { year?: string; memo?: string }) => void;
   removeVisited: (iso3: string) => void;
   recordWrong: (iso3: string) => void;
@@ -180,6 +186,8 @@ export const useProgress = create<ProgressState>()(
 
         visited: [],
         visitedDetails: {},
+        learnedRegions: [],
+        visitedRegions: [],
 
         totalStudySeconds: 0,
         todayStudySeconds: 0,
@@ -273,6 +281,27 @@ export const useProgress = create<ProgressState>()(
             };
             set({ visited: nextVisited, visitedDetails: nextDetails });
           }
+        },
+
+        toggleRegionLearned: (regionId) => {
+          const s = get();
+          const cur = s.learnedRegions ?? [];
+          const exists = cur.includes(regionId);
+          set({
+            learnedRegions: exists ? cur.filter((id) => id !== regionId) : [...cur, regionId],
+          });
+          if (!exists) {
+            get().addStudySeconds(15);
+          }
+        },
+
+        toggleRegionVisited: (regionId) => {
+          const s = get();
+          const cur = s.visitedRegions ?? [];
+          const exists = cur.includes(regionId);
+          set({
+            visitedRegions: exists ? cur.filter((id) => id !== regionId) : [...cur, regionId],
+          });
         },
 
         setVisitedRecord: (iso3, data) => {
@@ -396,6 +425,8 @@ export const useProgress = create<ProgressState>()(
             puzzleRecords: {},
             visited: [],
             visitedDetails: {},
+            learnedRegions: [],
+            visitedRegions: [],
             totalStudySeconds: 0,
             todayStudySeconds: 0,
             dailyStudyHistory: {},
