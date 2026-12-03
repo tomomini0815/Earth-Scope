@@ -60,8 +60,10 @@ import { continentLabel, type ContinentId, type Country } from "@/data/types";
 import { SiteHeader } from "@/components/SiteHeader";
 import { CountryDetail } from "@/components/CountryDetail";
 import { FlagImage } from "@/components/FlagImage";
+import { PuzzleBurstSvg, type PlacementBurst } from "@/components/PuzzleBurstSvg";
 import { RegionPuzzleBoard } from "@/components/RegionPuzzleBoard";
 import { COUNTRY_REGIONS, getCountryRegionConfig } from "@/data/regions";
+import { playPuzzleFeedbackSound } from "@/lib/puzzleAudio";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -450,68 +452,12 @@ function formatBestTime(sec: number): string {
 }
 
 // Web Audio API による心地よい効果音（外部ファイル不要）
-function playPuzzleSound(type: "snap" | "wrong" | "clear" | "hint", enabled: boolean) {
-  if (!enabled || typeof window === "undefined") return;
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-
-    if (type === "snap") {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(523.25, now); // C5
-      osc.frequency.exponentialRampToValueAtTime(783.99, now + 0.11); // G5
-      gain.gain.setValueAtTime(0.16, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.18);
-    } else if (type === "wrong") {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(220, now);
-      osc.frequency.linearRampToValueAtTime(165, now + 0.15);
-      gain.gain.setValueAtTime(0.12, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.18);
-    } else if (type === "hint") {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(659.25, now); // E5
-      osc.frequency.setValueAtTime(880, now + 0.08); // A5
-      gain.gain.setValueAtTime(0.1, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.22);
-    } else if (type === "clear") {
-      const notes = [523.25, 659.25, 783.99, 1046.5];
-      notes.forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, now + i * 0.09);
-        gain.gain.setValueAtTime(0.15, now + i * 0.09);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.09 + 0.35);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + i * 0.09);
-        osc.stop(now + i * 0.09 + 0.35);
-      });
-    }
-  } catch {
-    // ignore audio errors
-  }
+function playPuzzleSound(
+  type: "snap" | "wrong" | "clear" | "hint",
+  enabled: boolean,
+  options?: { combo?: number; isMilestone?: boolean },
+) {
+  playPuzzleFeedbackSound(type, enabled, options);
 }
 
 type PuzzlePieceData = {
@@ -681,6 +627,10 @@ function PuzzlePage() {
   const [blindMode, setBlindMode] = useState(initialSession.blindMode); // 達人モード（ピースの国名・国旗を隠す）
   const [includeMicrostates, setIncludeMicrostates] = useState(initialSession.includeMicrostates ?? false); // 小国を含むトグル
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [timerEnabled, setTimerEnabled] = useState(true);
+  const [bursts, setBursts] = useState<PlacementBurst[]>([]);
+  const [justPlacedIso3, setJustPlacedIso3] = useState<string | null>(null);
+  const burstIdRef = useRef(0);
 
   // ゲーム進行ステート
   const [shuffledIso3s, setShuffledIso3s] = useState<string[]>(initialSession.shuffledIso3s);
@@ -1155,14 +1105,16 @@ function PuzzlePage() {
     isCleared,
   ]);
 
-  // ストップウォッチ更新
+  // ストップウォッチ更新（タイマーON時のみカウント）
   useEffect(() => {
-    if (!isRunning || isCleared) return;
+    if (!timerEnabled || !isRunning || isCleared) return;
+    startTimeRef.current = Date.now() - elapsedMs;
     const timer = setInterval(() => {
       setElapsedMs(Date.now() - startTimeRef.current);
     }, 100);
     return () => clearInterval(timer);
-  }, [isRunning, isCleared]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timerEnabled, isRunning, isCleared]);
 
   // 未配置のピース一覧
   const unplacedPieces = useMemo(() => {
@@ -1383,16 +1335,41 @@ function PuzzlePage() {
 
     const nextPlaced = new Set(placedIso3s);
     nextPlaced.add(iso3);
+    const nextCombo = combo + 1;
     setPlacedIso3s(nextPlaced);
-    setCombo((c) => c + 1);
+    setCombo(nextCombo);
     setLastPlacedCountry(piece.country);
     setHintLevel(0);
     setWrongFeedbackIso3(null);
     setIsRegionZoomActive(false);
 
+    // 正解配置時のフラッシュ＆バースト演出（達成感フィードバック）
+    setJustPlacedIso3(iso3);
+    window.setTimeout(() => {
+      setJustPlacedIso3((cur) => (cur === iso3 ? null : cur));
+    }, 680);
+
+    let bx = piece.targetX;
+    let by = piece.targetY;
+    if (viewMode === "3d") {
+      const pos3D = globeRenderData?.piecePos3D.get(iso3);
+      if (pos3D && pos3D.visible) {
+        bx = pos3D.x;
+        by = pos3D.y;
+      }
+    }
+    const burstId = ++burstIdRef.current;
+    setBursts((prev) => [
+      ...prev,
+      { id: burstId, x: bx, y: by, combo: nextCombo, label: piece.country.nameJa },
+    ]);
+    window.setTimeout(() => {
+      setBursts((prev) => prev.filter((b) => b.id !== burstId));
+    }, 900);
+
     // 全ピース完了チェック
     if (nextPlaced.size >= pieces.length && pieces.length > 0) {
-      const finalMs = Date.now() - startTimeRef.current;
+      const finalMs = timerEnabled ? Date.now() - startTimeRef.current : elapsedMs;
       const finalSec = Math.round(finalMs / 100) / 10;
       setElapsedMs(finalMs);
       setIsCleared(true);
@@ -1419,7 +1396,10 @@ function PuzzlePage() {
       });
       setIsNewRecord(isNew);
     } else {
-      playPuzzleSound("snap", soundEnabled);
+      const isMilestone =
+        nextPlaced.size === Math.ceil(pieces.length / 2) ||
+        nextPlaced.size === pieces.length - 1;
+      playPuzzleSound("snap", soundEnabled, { combo: nextCombo, isMilestone });
       // 次の未配置ピースを自動選択
       const nextRemaining = unplacedPieces.find((p) => p.country.iso3 !== iso3);
       setSelectedIso3(nextRemaining ? nextRemaining.country.iso3 : null);
@@ -1746,6 +1726,21 @@ function PuzzlePage() {
 
               <button
                 type="button"
+                onClick={() => setTimerEnabled((t) => !t)}
+                title="タイマーのON/OFF"
+                className={cn(
+                  "h-8 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer border active:scale-95 transition-all shrink-0",
+                  timerEnabled
+                    ? "bg-sky-500/12 border-sky-500/40 text-sky-700 dark:text-sky-300"
+                    : "bg-secondary/50 border-border/60 text-muted-foreground hover:bg-secondary hover:text-foreground",
+                )}
+              >
+                <Clock className="size-3.5 shrink-0" />
+                <span>タイマー {timerEnabled ? "ON" : "OFF"}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setSoundEnabled((s) => !s)}
                 title="効果音のON/OFF"
                 className="size-8 rounded-lg border border-border/60 bg-secondary/50 text-muted-foreground hover:text-foreground flex items-center justify-center cursor-pointer active:scale-95 shrink-0"
@@ -1762,6 +1757,8 @@ function PuzzlePage() {
             config={activeRegionConfig}
             soundEnabled={soundEnabled}
             onToggleSound={() => setSoundEnabled((s) => !s)}
+            timerEnabled={timerEnabled}
+            onToggleTimer={() => setTimerEnabled((t) => !t)}
           />
         ) : (
         <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 gap-1.5 sm:gap-2.5 lg:gap-3 lg:items-stretch">
@@ -1773,16 +1770,28 @@ function PuzzlePage() {
                 {/* 左上：スマホ＝進捗＆タイマーHUD、PC＝やり直す＆平面/地球儀（タブレット縦では空にせず非表示） */}
                 <div className="pointer-events-auto flex md:hidden lg:flex items-center gap-1.5 bg-background/88 backdrop-blur-md border border-border/75 px-2 py-1 lg:p-1 rounded-xl shadow-sm shrink-0">
                   <div className="flex md:hidden items-center gap-1.5">
-                    <span className="text-[11px] font-black text-sky-600 dark:text-sky-400 tabular-nums">
+                    <span
+                      className={cn(
+                        "text-[11px] font-black text-sky-600 dark:text-sky-400 tabular-nums transition-transform duration-200",
+                        justPlacedIso3 && "scale-120 text-emerald-600 dark:text-emerald-400",
+                      )}
+                    >
                       {placedIso3s.size}/{pieces.length}
                     </span>
-                    <span className="text-border/80 text-[10px]">|</span>
-                    <Clock className="size-3 text-sky-500 shrink-0" />
-                    <span className="font-mono text-[11px] font-black tabular-nums text-foreground">
-                      {formatStopwatch(elapsedMs)}
-                    </span>
+                    {timerEnabled && (
+                      <>
+                        <span className="text-border/80 text-[10px]">|</span>
+                        <Clock className="size-3 text-sky-500 shrink-0" />
+                        <span className="font-mono text-[11px] font-black tabular-nums text-foreground">
+                          {formatStopwatch(elapsedMs)}
+                        </span>
+                      </>
+                    )}
                     {combo >= 2 && (
-                      <span className="px-1 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-black flex items-center gap-0.5">
+                      <span
+                        key={`m-combo-${combo}`}
+                        className="px-1 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-black flex items-center gap-0.5 animate-pop"
+                      >
                         <Flame className="size-2.5" />
                         {combo}
                       </span>
@@ -1835,16 +1844,28 @@ function PuzzlePage() {
 
                 {/* PC・タブレット用：地図上部中央の進捗＆タイマーHUD */}
                 <div className="hidden md:flex pointer-events-auto absolute left-1/2 -translate-x-1/2 items-center gap-2 bg-background/90 backdrop-blur-md border border-border/75 px-3 h-9 lg:h-10 rounded-xl shadow-sm shrink-0">
-                  <span className="text-xs font-black text-sky-600 dark:text-sky-400 tabular-nums">
+                  <span
+                    className={cn(
+                      "text-xs font-black text-sky-600 dark:text-sky-400 tabular-nums transition-transform duration-200",
+                      justPlacedIso3 && "scale-120 text-emerald-600 dark:text-emerald-400",
+                    )}
+                  >
                     {placedIso3s.size}/{pieces.length}
                   </span>
-                  <span className="text-border/80">|</span>
-                  <Clock className="size-3.5 text-sky-500 shrink-0" />
-                  <span className="font-mono text-xs sm:text-sm font-black tabular-nums text-foreground">
-                    {formatStopwatch(elapsedMs)}
-                  </span>
+                  {timerEnabled && (
+                    <>
+                      <span className="text-border/80">|</span>
+                      <Clock className="size-3.5 text-sky-500 shrink-0" />
+                      <span className="font-mono text-xs sm:text-sm font-black tabular-nums text-foreground">
+                        {formatStopwatch(elapsedMs)}
+                      </span>
+                    </>
+                  )}
                   {combo >= 2 && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-black flex items-center gap-0.5">
+                    <span
+                      key={`pc-combo-${combo}`}
+                      className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-black flex items-center gap-0.5 animate-pop"
+                    >
                       <Flame className="size-2.5" />
                       {combo}
                     </span>
@@ -1959,6 +1980,23 @@ function PuzzlePage() {
                             </span>
                           </button>
                         )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTimerEnabled((t) => !t);
+                            setMobileMenuOpen(false);
+                          }}
+                          className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-secondary text-xs font-bold text-foreground cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Clock className={cn("size-4", timerEnabled ? "text-sky-500" : "text-muted-foreground")} />
+                            <span>タイマー</span>
+                          </span>
+                          <span className="text-[10px] text-muted-foreground font-bold">
+                            {timerEnabled ? "ON" : "OFF"}
+                          </span>
+                        </button>
 
                         <button
                           type="button"
@@ -2334,7 +2372,10 @@ function PuzzlePage() {
                           stroke="#ffffff"
                           strokeWidth={1.2}
                           vectorEffect="non-scaling-stroke"
-                          className="transition-all duration-300 cursor-pointer hover:brightness-105"
+                          className={cn(
+                            "transition-all duration-300 cursor-pointer hover:brightness-105",
+                            justPlacedIso3 === item.iso3 && "puzzle-piece-just-placed",
+                          )}
                           onClick={() => {
                             if (item.iso3) {
                               const c = byIso3(item.iso3);
@@ -2610,6 +2651,12 @@ function PuzzlePage() {
                     );
                   })}
                 </g>
+
+                {/* 正解配置時の達成感バースト演出（波紋・パーティクル・COMBOテキスト） */}
+                <PuzzleBurstSvg
+                  bursts={bursts}
+                  scale={viewMode === "3d" ? 1 : 1 / Math.sqrt(mapZoom)}
+                />
                   </g>
                 ))}
               </svg>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { geoMercator, geoPath } from "d3-geo";
+import { geoArea, geoBounds, geoCentroid, geoMercator, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import type { Feature, FeatureCollection, Geometry } from "geojson";
 import type { GeometryCollection, Topology } from "topojson-specification";
@@ -17,6 +17,7 @@ import {
   Play,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Target,
@@ -28,6 +29,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 
+import { PuzzleBurstSvg, type PlacementBurst } from "@/components/PuzzleBurstSvg";
 import { RegionDetailPanel } from "@/components/RegionDetailPanel";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
@@ -36,6 +38,7 @@ import { byIso3 } from "@/data/lookup";
 import { getBlockColor, getBlockLabel } from "@/data/regions";
 import type { CountryRegionConfig, CountrySubdivision } from "@/data/regions/types";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { playPuzzleFeedbackSound } from "@/lib/puzzleAudio";
 import { useProgress } from "@/stores/progress";
 import { cn } from "@/lib/utils";
 
@@ -45,6 +48,8 @@ type Props = {
   config: CountryRegionConfig;
   soundEnabled?: boolean;
   onToggleSound?: () => void;
+  timerEnabled?: boolean;
+  onToggleTimer?: () => void;
 };
 
 type PieceGeom = {
@@ -89,6 +94,57 @@ function shuffle<T>(arr: T[]): T[] {
   return copy;
 }
 
+/**
+ * 遠方離島（東京都の小笠原諸島・沖縄県の大東諸島・鹿児島県の奄美群島・長崎県の対馬など）によって
+ * ピースのサムネイルが極小化したり、正解中心座標・ラベルが海上にズレるのを防ぐため、
+ * 本土（最大ポリゴン）とその周辺島嶼クラスターを抽出する。
+ */
+function extractMainlandCluster(feat: Feature<Geometry>): {
+  cluster: Feature<Geometry>;
+  mainPoly: Feature<Geometry>;
+} {
+  if (feat.geometry.type !== "MultiPolygon" || feat.geometry.coordinates.length <= 1) {
+    return { cluster: feat, mainPoly: feat };
+  }
+  const polys = feat.geometry.coordinates.map((coords) => {
+    const f: Feature<Geometry> = {
+      type: "Feature",
+      properties: feat.properties,
+      geometry: { type: "Polygon", coordinates: coords },
+    };
+    return {
+      coords,
+      area: geoArea(f),
+      centroid: geoCentroid(f),
+      bounds: geoBounds(f),
+    };
+  });
+  polys.sort((a, b) => b.area - a.area);
+  const main = polys[0]!;
+  const [[minLon, minLat], [maxLon, maxLat]] = main.bounds;
+  const pad = Math.max(0.45, Math.max(maxLon - minLon, maxLat - minLat) * 0.45);
+  const kept = polys
+    .filter((p, idx) => {
+      if (idx === 0) return true;
+      const [lon, lat] = p.centroid;
+      return lon >= minLon - pad && lon <= maxLon + pad && lat >= minLat - pad && lat <= maxLat + pad;
+    })
+    .map((p) => p.coords);
+
+  return {
+    cluster: {
+      type: "Feature",
+      properties: feat.properties,
+      geometry: { type: "MultiPolygon", coordinates: kept },
+    },
+    mainPoly: {
+      type: "Feature",
+      properties: feat.properties,
+      geometry: { type: "Polygon", coordinates: main.coords },
+    },
+  };
+}
+
 function formatStopwatch(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
   const m = Math.floor(totalSec / 60);
@@ -96,60 +152,13 @@ function formatStopwatch(ms: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-/** Web Audio API 効果音（世界パズルと統一） */
-function playSound(type: "snap" | "wrong" | "clear", combo = 1) {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-
-    if (type === "snap") {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      const baseFreq = 520 + Math.min(combo, 10) * 35;
-      osc.frequency.setValueAtTime(baseFreq, now);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.45, now + 0.11);
-      gain.gain.setValueAtTime(0.14, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.17);
-    } else if (type === "wrong") {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(210, now);
-      osc.frequency.linearRampToValueAtTime(155, now + 0.16);
-      gain.gain.setValueAtTime(0.09, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.19);
-    } else {
-      const notes = [523.25, 659.25, 783.99, 1046.5];
-      notes.forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(freq, now + idx * 0.09);
-        gain.gain.setValueAtTime(0.14, now + idx * 0.09);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.32);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + idx * 0.09);
-        osc.stop(now + idx * 0.09 + 0.34);
-      });
-    }
-  } catch {
-    // ignore audio restrictions
-  }
-}
-
-export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }: Props) {
+export function RegionPuzzleBoard({
+  config,
+  soundEnabled = true,
+  onToggleSound,
+  timerEnabled = true,
+  onToggleTimer,
+}: Props) {
   const country = byIso3(config.countryIso3);
   const isMobile = useIsMobile();
   const recordPuzzleClear = useProgress((s) => s.recordPuzzleClear);
@@ -172,9 +181,13 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
   const [isCleared, setIsCleared] = useState(false);
   const [isNewBest, setIsNewBest] = useState(false);
   const [wrongFeedbackId, setWrongFeedbackId] = useState<string | null>(null);
+  const [justPlacedId, setJustPlacedId] = useState<string | null>(null);
+  const [bursts, setBursts] = useState<PlacementBurst[]>([]);
+  const burstIdRef = useRef(0);
   const [toast, setToast] = useState<{ type: "ok" | "ng"; text: string; subId?: string } | null>(null);
   const [detailSubId, setDetailSubId] = useState<string | null>(null);
   const [mobilePiecesSheetOpen, setMobilePiecesSheetOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [pieceSearchQuery, setPieceSearchQuery] = useState("");
 
   // ズーム・パン・2本指ピンチ
@@ -265,15 +278,18 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
       const boardPath = pathGen(feat);
       if (!boardPath) continue;
 
-      const [cx, cy] = pathGen.centroid(feat);
+      const { cluster, mainPoly } = extractMainlandCluster(feat);
+      // 正解中心・ラベル位置は本土（最大ポリゴン）の重心を使用して海上ズレを防止
+      const [cx, cy] = pathGen.centroid(mainPoly);
+      // ピース形状サムネイルは遠方離島を除いた本土クラスターで正規化
       const thumbProj = geoMercator().fitExtent(
         [
           [8, 8],
           [92, 92],
         ],
-        feat,
+        cluster,
       );
-      const thumbPath = geoPath(thumbProj)(feat) ?? "";
+      const thumbPath = geoPath(thumbProj)(cluster) ?? "";
 
       const geom: PieceGeom = {
         sub,
@@ -326,14 +342,14 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.countryIso3]);
 
-  // ストップウォッチ（最初のピース配置操作でスタート・一時停止対応）
+  // ストップウォッチ（タイマーON時のみカウント・最初のピース配置操作でスタート・一時停止対応）
   useEffect(() => {
-    if (!hasStarted || isPaused || isCleared || shuffledIds.length === 0) return;
+    if (!timerEnabled || !hasStarted || isPaused || isCleared || shuffledIds.length === 0) return;
     const t = window.setInterval(() => {
       setElapsedMs((ms) => ms + 250);
     }, 250);
     return () => window.clearInterval(t);
-  }, [hasStarted, isPaused, isCleared, shuffledIds.length]);
+  }, [timerEnabled, hasStarted, isPaused, isCleared, shuffledIds.length]);
 
   const unplacedPieces = useMemo(() => {
     return shuffledIds
@@ -390,12 +406,33 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
       subId: piece.sub.id,
     });
 
+    // 正解配置時のフラッシュ＆バースト演出（達成感フィードバック）
+    setJustPlacedId(piece.sub.id);
+    window.setTimeout(() => {
+      setJustPlacedId((cur) => (cur === piece.sub.id ? null : cur));
+    }, 680);
+    const burstId = ++burstIdRef.current;
+    setBursts((prev) => [
+      ...prev,
+      {
+        id: burstId,
+        x: piece.targetX,
+        y: piece.targetY,
+        combo: nextCombo,
+        label: piece.sub.nameJa,
+        insetId: piece.insetId,
+      },
+    ]);
+    window.setTimeout(() => {
+      setBursts((prev) => prev.filter((b) => b.id !== burstId));
+    }, 900);
+
     const remaining = shuffledIds.filter((id) => !nextPlaced.has(id));
     setSelectedId(remaining[0] ?? null);
 
     if (remaining.length === 0) {
       setIsCleared(true);
-      if (soundEnabled) playSound("clear");
+      playPuzzleFeedbackSound("clear", soundEnabled);
       const stars = mistakes <= 2 ? 3 : mistakes <= 8 ? 2 : 1;
       const label =
         subMode === "all"
@@ -411,8 +448,11 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
         pieceCount: targetSubdivisions.length,
       });
       setIsNewBest(nb);
-    } else if (soundEnabled) {
-      playSound("snap", nextCombo);
+    } else {
+      const isMilestone =
+        nextPlaced.size === Math.ceil(targetSubdivisions.length / 2) ||
+        remaining.length === 1;
+      playPuzzleFeedbackSound("snap", soundEnabled, { combo: nextCombo, isMilestone });
     }
   };
 
@@ -420,7 +460,7 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
     setHasStarted(true);
     setMistakes((m) => m + 1);
     setCombo(0);
-    if (soundEnabled) playSound("wrong");
+    playPuzzleFeedbackSound("wrong", soundEnabled);
     setToast({
       type: "ng",
       text: clickedName ? `そこは ${clickedName} です！` : "位置が違います！もう一度チャレンジ",
@@ -559,6 +599,7 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
           "transition-colors duration-150 outline-none",
           isTarget && !isPlaced && !isCleared ? "cursor-pointer hover:brightness-95" : "",
           isHintTarget && "animate-pulse",
+          justPlacedId === piece.sub.id && "puzzle-piece-just-placed",
         )}
         onClick={() => {
           if (boardPanRef.current?.moved || suppressBoardClickRef.current) return;
@@ -579,32 +620,44 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
               {/* 左上：スマホ＝進捗＆タイマーHUD、PC＝やり直す＆エリア切替 */}
               <div className="pointer-events-auto flex items-center gap-1.5 bg-background/88 backdrop-blur-md border border-border/75 px-2 py-1 lg:p-1 rounded-xl shadow-sm shrink-0">
                 <div className="flex md:hidden items-center gap-1.5">
-                  <span className="text-[11px] font-black text-sky-600 dark:text-sky-400 tabular-nums">
+                  <span
+                    className={cn(
+                      "text-[11px] font-black text-sky-600 dark:text-sky-400 tabular-nums transition-transform duration-200",
+                      justPlacedId && "scale-120 text-emerald-600 dark:text-emerald-400",
+                    )}
+                  >
                     {placedIds.size}/{totalCount}
                   </span>
-                  <span className="text-border/80 text-[10px]">|</span>
-                  <Clock className="size-3 text-sky-500 shrink-0" />
-                  <span className="font-mono text-[11px] font-black tabular-nums text-foreground">
-                    {formatStopwatch(elapsedMs)}
-                  </span>
-                  {hasStarted && !isCleared && (
-                    <button
-                      type="button"
-                      onClick={() => setIsPaused((p) => !p)}
-                      aria-label={isPaused ? "タイマーを再開" : "タイマーを一時停止"}
-                      title={isPaused ? "再開" : "一時停止"}
-                      className={cn(
-                        "flex size-5 items-center justify-center rounded-md transition-colors cursor-pointer",
-                        isPaused
-                          ? "bg-amber-500 text-white"
-                          : "bg-secondary/80 text-muted-foreground hover:text-foreground",
+                  {timerEnabled && (
+                    <>
+                      <span className="text-border/80 text-[10px]">|</span>
+                      <Clock className="size-3 text-sky-500 shrink-0" />
+                      <span className="font-mono text-[11px] font-black tabular-nums text-foreground">
+                        {formatStopwatch(elapsedMs)}
+                      </span>
+                      {hasStarted && !isCleared && (
+                        <button
+                          type="button"
+                          onClick={() => setIsPaused((p) => !p)}
+                          aria-label={isPaused ? "タイマーを再開" : "タイマーを一時停止"}
+                          title={isPaused ? "再開" : "一時停止"}
+                          className={cn(
+                            "flex size-5 items-center justify-center rounded-md transition-colors cursor-pointer",
+                            isPaused
+                              ? "bg-amber-500 text-white"
+                              : "bg-secondary/80 text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {isPaused ? <Play className="size-3 fill-current" /> : <Pause className="size-3" />}
+                        </button>
                       )}
-                    >
-                      {isPaused ? <Play className="size-3 fill-current" /> : <Pause className="size-3" />}
-                    </button>
+                    </>
                   )}
                   {combo >= 2 && (
-                    <span className="px-1 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-black flex items-center gap-0.5">
+                    <span
+                      key={`rp-m-combo-${combo}`}
+                      className="px-1 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-black flex items-center gap-0.5 animate-pop"
+                    >
                       <Flame className="size-2.5" />
                       {combo}
                     </span>
@@ -650,41 +703,53 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
 
               {/* PC・タブレット用：地図上部中央の進捗＆タイマーHUD（flex配置で左タブと絶対に重ならない） */}
               <div className="hidden md:flex pointer-events-auto items-center gap-2 bg-background/90 backdrop-blur-md border border-border/75 px-3 h-9 lg:h-10 rounded-xl shadow-sm shrink-0">
-                <span className="text-xs font-black text-sky-600 dark:text-sky-400 tabular-nums">
+                <span
+                  className={cn(
+                    "text-xs font-black text-sky-600 dark:text-sky-400 tabular-nums transition-transform duration-200",
+                    justPlacedId && "scale-120 text-emerald-600 dark:text-emerald-400",
+                  )}
+                >
                   {placedIds.size}/{totalCount}
                 </span>
-                <span className="text-border/80">|</span>
-                <Clock className="size-3.5 text-sky-500 shrink-0" />
-                <span className="font-mono text-xs sm:text-sm font-black tabular-nums text-foreground">
-                  {formatStopwatch(elapsedMs)}
-                </span>
-                {hasStarted && !isCleared && (
-                  <button
-                    type="button"
-                    onClick={() => setIsPaused((p) => !p)}
-                    aria-label={isPaused ? "タイマーを再開" : "タイマーを一時停止"}
-                    title={isPaused ? "タイマーを再開" : "タイマーを一時停止"}
-                    className={cn(
-                      "flex size-6 items-center justify-center rounded-md transition-colors cursor-pointer active:scale-95",
-                      isPaused
-                        ? "bg-amber-500 text-white"
-                        : "bg-secondary/80 text-muted-foreground hover:bg-secondary hover:text-foreground",
+                {timerEnabled && (
+                  <>
+                    <span className="text-border/80">|</span>
+                    <Clock className="size-3.5 text-sky-500 shrink-0" />
+                    <span className="font-mono text-xs sm:text-sm font-black tabular-nums text-foreground">
+                      {formatStopwatch(elapsedMs)}
+                    </span>
+                    {hasStarted && !isCleared && (
+                      <button
+                        type="button"
+                        onClick={() => setIsPaused((p) => !p)}
+                        aria-label={isPaused ? "タイマーを再開" : "タイマーを一時停止"}
+                        title={isPaused ? "タイマーを再開" : "タイマーを一時停止"}
+                        className={cn(
+                          "flex size-6 items-center justify-center rounded-md transition-colors cursor-pointer active:scale-95",
+                          isPaused
+                            ? "bg-amber-500 text-white"
+                            : "bg-secondary/80 text-muted-foreground hover:bg-secondary hover:text-foreground",
+                        )}
+                      >
+                        {isPaused ? <Play className="size-3.5 fill-current" /> : <Pause className="size-3.5" />}
+                      </button>
                     )}
-                  >
-                    {isPaused ? <Play className="size-3.5 fill-current" /> : <Pause className="size-3.5" />}
-                  </button>
+                  </>
                 )}
                 {combo >= 2 && (
-                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-black flex items-center gap-0.5">
+                  <span
+                    key={`rp-pc-combo-${combo}`}
+                    className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-400 text-[10px] font-black flex items-center gap-0.5 animate-pop"
+                  >
                     <Flame className="size-2.5" />
                     {combo}
                   </span>
                 )}
               </div>
 
-              {/* 右上：モバイル＝ヒント＆達人＆リセット、PC＝効果音＆ズーム操作群（世界パズル統一） */}
-              <div className="pointer-events-auto flex items-center gap-1 bg-background/88 backdrop-blur-md border border-border/75 p-0.5 sm:p-1 rounded-xl shadow-sm shrink-0">
-                {/* モバイル用操作 */}
+              {/* 右上：モバイル＝ヒント＆設定メニュー、PC＝ズーム操作群（世界パズルと完全統一） */}
+              <div className="pointer-events-auto relative flex items-center gap-1 bg-background/88 backdrop-blur-md border border-border/75 p-0.5 sm:p-1 rounded-xl shadow-sm shrink-0">
+                {/* モバイル用操作：高頻度の「ヒント」＋設定メニュー集約 */}
                 {activePiece && !isCleared && (
                   <button
                     type="button"
@@ -706,41 +771,135 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
 
                 <button
                   type="button"
-                  onClick={() => setBlindMode((b) => !b)}
-                  title="達人モード（県名を隠す）"
+                  onClick={() => setMobileMenuOpen((o) => !o)}
+                  aria-label="パズル設定メニュー"
+                  title="設定・やり直す"
                   className={cn(
-                    "lg:hidden size-8 rounded-lg flex items-center justify-center cursor-pointer active:scale-95 transition-all",
-                    blindMode ? "bg-primary text-primary-foreground" : "hover:bg-secondary text-muted-foreground",
+                    "lg:hidden size-8 rounded-lg flex items-center justify-center cursor-pointer active:scale-95 transition-colors",
+                    mobileMenuOpen || blindMode
+                      ? "bg-primary/15 text-primary"
+                      : "hover:bg-secondary text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {blindMode ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  <SlidersHorizontal className="size-4" />
                 </button>
 
-                {onToggleSound && (
-                  <button
-                    type="button"
-                    onClick={onToggleSound}
-                    aria-label={soundEnabled ? "効果音をオフにする" : "効果音をオンにする"}
-                    title={soundEnabled ? "効果音ON" : "効果音OFF"}
-                    className={cn(
-                      "lg:hidden size-8 rounded-lg flex items-center justify-center cursor-pointer active:scale-95 transition-all",
-                      soundEnabled
-                        ? "hover:bg-secondary text-sky-600 dark:text-sky-400"
-                        : "hover:bg-secondary text-muted-foreground/60",
-                    )}
-                  >
-                    {soundEnabled ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
-                  </button>
+                {/* モバイル設定ポップオーバー（世界パズルと完全統一デザイン） */}
+                {mobileMenuOpen && (
+                  <>
+                    <div
+                      className="lg:hidden fixed inset-0 z-20"
+                      onClick={() => setMobileMenuOpen(false)}
+                    />
+                    <div className="lg:hidden absolute right-0 top-10 z-30 w-48 rounded-2xl bg-card/98 backdrop-blur-md border border-border shadow-xl p-1.5 space-y-0.5 animate-in fade-in zoom-in-95 duration-150">
+                      {config.countryIso3 === "JPN" && (
+                        <>
+                          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-secondary/60">
+                            {(
+                              [
+                                { id: "all", label: "全国47" },
+                                { id: "east", label: "東日本" },
+                                { id: "west", label: "西日本" },
+                              ] as const
+                            ).map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => {
+                                  startNewGame(m.id);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={cn(
+                                  "h-7 rounded-lg text-[11px] font-bold cursor-pointer transition-all",
+                                  subMode === m.id
+                                    ? "bg-primary text-primary-foreground shadow-2xs"
+                                    : "text-muted-foreground hover:text-foreground",
+                                )}
+                              >
+                                {m.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="my-1 border-t border-border/60" />
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBlindMode((b) => !b);
+                          setMobileMenuOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-secondary text-xs font-bold text-foreground cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          {blindMode ? <EyeOff className="size-4 text-primary" /> : <Eye className="size-4 text-muted-foreground" />}
+                          <span>達人モード</span>
+                        </span>
+                        <span
+                          className={cn(
+                            "text-[10px] px-1.5 py-0.5 rounded-md font-bold",
+                            blindMode ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground",
+                          )}
+                        >
+                          {blindMode ? "ON" : "OFF"}
+                        </span>
+                      </button>
+
+                      {onToggleTimer && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onToggleTimer();
+                            setMobileMenuOpen(false);
+                          }}
+                          className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-secondary text-xs font-bold text-foreground cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Clock className={cn("size-4", timerEnabled ? "text-sky-500" : "text-muted-foreground")} />
+                            <span>タイマー</span>
+                          </span>
+                          <span className="text-[10px] text-muted-foreground font-bold">
+                            {timerEnabled ? "ON" : "OFF"}
+                          </span>
+                        </button>
+                      )}
+
+                      {onToggleSound && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onToggleSound();
+                            setMobileMenuOpen(false);
+                          }}
+                          className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-secondary text-xs font-bold text-foreground cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            {soundEnabled ? <Volume2 className="size-4 text-sky-500" /> : <VolumeX className="size-4 text-muted-foreground" />}
+                            <span>効果音</span>
+                          </span>
+                          <span className="text-[10px] text-muted-foreground font-bold">
+                            {soundEnabled ? "ON" : "OFF"}
+                          </span>
+                        </button>
+                      )}
+
+                      <div className="my-1 border-t border-border/60" />
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          startNewGame(subMode);
+                          setMobileMenuOpen(false);
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl hover:bg-destructive/10 text-xs font-bold text-destructive cursor-pointer"
+                      >
+                        <RotateCcw className="size-4" />
+                        <span>最初からやり直す</span>
+                      </button>
+                    </div>
+                  </>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => startNewGame(subMode)}
-                  title="やり直す"
-                  className="lg:hidden size-8 rounded-lg flex items-center justify-center hover:bg-secondary text-muted-foreground cursor-pointer active:scale-95"
-                >
-                  <RotateCcw className="size-4" />
-                </button>
 
                 {/* PC用操作：ズーム（世界パズルと完全統一） */}
                 <button
@@ -1044,6 +1203,34 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
                     {pieces.filter((p) => !p.insetId).map((p) => renderSocketPath(p, "main"))}
                   </g>
 
+                  {/* 配置完了した地域名ラベル（本土・白フチ文字で視認性を確保） */}
+                  <g className="pointer-events-none">
+                    {pieces
+                      .filter((p) => !p.insetId && placedIds.has(p.sub.id))
+                      .map((p) => {
+                        const fontSize = 8.5 / Math.pow(mapZoom, 0.45);
+                        const strokeWidth = 2.4 / Math.pow(mapZoom, 0.45);
+                        return (
+                          <text
+                            key={`rp-label-${p.sub.id}`}
+                            x={p.targetX}
+                            y={p.targetY}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fill="#0f172a"
+                            fontSize={fontSize}
+                            fontWeight="900"
+                            stroke="rgba(255, 255, 255, 0.94)"
+                            strokeWidth={strokeWidth}
+                            strokeLinejoin="round"
+                            style={{ paintOrder: "stroke" }}
+                          >
+                            {p.sub.nameJa}
+                          </text>
+                        );
+                      })}
+                  </g>
+
                   {insetRenderers.map(({ inset }) => (
                     <g key={`rp-inset-${inset.id}`}>
                       <rect
@@ -1058,9 +1245,37 @@ export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }
                       />
                       <g clipPath={`url(#rp-inset-clip-${inset.id})`}>
                         {pieces.filter((p) => p.insetId === inset.id).map((p) => renderSocketPath(p, inset.id))}
+                        {/* 配置完了した地域名ラベル（インセット内） */}
+                        {pieces
+                          .filter((p) => p.insetId === inset.id && placedIds.has(p.sub.id))
+                          .map((p) => {
+                            const fontSize = 8.5 / Math.pow(mapZoom, 0.45);
+                            const strokeWidth = 2.4 / Math.pow(mapZoom, 0.45);
+                            return (
+                              <text
+                                key={`rp-inset-label-${p.sub.id}`}
+                                x={p.targetX}
+                                y={p.targetY}
+                                textAnchor="middle"
+                                dominantBaseline="central"
+                                fill="#0f172a"
+                                fontSize={fontSize}
+                                fontWeight="900"
+                                stroke="rgba(255, 255, 255, 0.94)"
+                                strokeWidth={strokeWidth}
+                                strokeLinejoin="round"
+                                style={{ paintOrder: "stroke" }}
+                              >
+                                {p.sub.nameJa}
+                              </text>
+                            );
+                          })}
                       </g>
                     </g>
                   ))}
+
+                  {/* 正解配置時の達成感バースト演出（波紋・パーティクル・COMBOテキスト） */}
+                  <PuzzleBurstSvg bursts={bursts} scale={1 / Math.sqrt(mapZoom)} />
                 </g>
               </svg>
             )}

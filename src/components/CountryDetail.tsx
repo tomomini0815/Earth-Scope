@@ -234,6 +234,37 @@ export function CountryDetail({
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const isFirstTabRenderRef = useRef(true);
 
+  const handleOpenExamPoints = () => {
+    setActiveTab("exam");
+    window.requestAnimationFrame(() => {
+      if (inSheet) {
+        const anchor = tabScrollContainerRef.current;
+        if (!anchor) return;
+        // MobileSnapSheet内のスクロールコンテナを探して、タブ＆受験ポイント先頭へ滑らかにスクロール
+        let parent: HTMLElement | null = anchor.parentElement;
+        while (parent) {
+          const style = window.getComputedStyle(parent);
+          if (style.overflowY === "auto" || style.overflowY === "scroll") {
+            const top =
+              anchor.getBoundingClientRect().top -
+              parent.getBoundingClientRect().top +
+              parent.scrollTop;
+            parent.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+            return;
+          }
+          parent = parent.parentElement;
+        }
+      } else if (!compact) {
+        tabScrollContainerRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      } else {
+        tabContentRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
+  };
+
   // タブ切替時に上部タブバーのみ横スクロール調整（ページ全体の縦スクロールは絶対に動かさない）
   useEffect(() => {
     if (isFirstTabRenderRef.current) {
@@ -453,7 +484,7 @@ export function CountryDetail({
                   ? "bg-amber-500 hover:bg-amber-600 text-white border-transparent"
                   : "text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-700/60 hover:bg-amber-50 dark:hover:bg-amber-950/40"
               )}
-              onClick={() => setActiveTab("exam")}
+              onClick={handleOpenExamPoints}
             >
               <GraduationCap className={inSheet ? "size-3.5" : "size-4"} />
               <span>受験ポイント</span>

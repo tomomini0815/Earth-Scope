@@ -54,7 +54,7 @@ export function SiteHeader({ hiddenOnMobile }: { hiddenOnMobile?: boolean }) {
               <Link
                 key={item.to}
                 to={item.to}
-                activeOptions={{ exact: item.to === "/" }}
+                activeOptions={{ exact: item.to === "/", includeSearch: false }}
                 className="rounded-full px-3 py-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-secondary-foreground"
                 activeProps={{ className: "bg-primary text-primary-foreground font-semibold" }}
               >
