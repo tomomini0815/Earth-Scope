@@ -189,6 +189,8 @@ export function RegionPuzzleBoard({
   const [mobilePiecesSheetOpen, setMobilePiecesSheetOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [pieceSearchQuery, setPieceSearchQuery] = useState("");
+  const dockContainerRef = useRef<HTMLDivElement | null>(null);
+  const dockItemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   // ズーム・パン・2本指ピンチ
   const [mapZoom, setMapZoom] = useState(1);
@@ -204,9 +206,23 @@ export function RegionPuzzleBoard({
   } | null>(null);
   const suppressBoardClickRef = useRef(false);
 
-  // ドラッグ＆ドロップ
+  // ドラッグ＆ドロップ（タブレット横・縦・スマホ・マウス全対応）
   const [dragging, setDragging] = useState<DragState | null>(null);
-  const dragStartRef = useRef<{ id: string; startX: number; startY: number; isTouch: boolean; active: boolean } | null>(null);
+  const pendingDragRef = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    isTouch: boolean;
+    isGridLayout: boolean;
+    longPressTimer?: ReturnType<typeof setTimeout>;
+  } | null>(null);
+
+  const clearPendingDrag = () => {
+    if (pendingDragRef.current?.longPressTimer) {
+      clearTimeout(pendingDragRef.current.longPressTimer);
+    }
+    pendingDragRef.current = null;
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -365,6 +381,17 @@ export function RegionPuzzleBoard({
     return unplacedPieces[0] ?? null;
   }, [selectedId, placedIds, pieceById, unplacedPieces]);
 
+  // 選択中のピースが変わったらカルーセル横スクロールを中央へ自動追従（世界パズルと完全統一）
+  useEffect(() => {
+    if (!activePiece) return;
+    const container = dockContainerRef.current;
+    const el = dockItemRefs.current.get(activePiece.sub.id);
+    if (container && el && window.innerWidth < 1024) {
+      const targetLeft = el.offsetLeft - (container.clientWidth - el.clientWidth) / 2;
+      container.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+    }
+  }, [activePiece?.sub.id]);
+
   const stageKey = `region-${config.countryIso3.toLowerCase()}-${subMode}`;
   const bestRecord = puzzleRecords[stageKey];
   const { width: BOARD_W, height: BOARD_H } = config.mapConfig;
@@ -471,85 +498,194 @@ export function RegionPuzzleBoard({
     }
   };
 
-  // グローバルポインター移動・ドロップ監視（ドラッグ＆ドロップ用）
+  // グローバルポインター移動・ドロップ監視（iPad Safari / Androidタブレット / スマホ / マウス完全対応）
   useEffect(() => {
-    const onMove = (e: PointerEvent) => {
-      const ds = dragStartRef.current;
-      if (!ds) return;
-      const dist = Math.hypot(e.clientX - ds.startX, e.clientY - ds.startY);
-      if (!ds.active && dist < 8) return;
-      ds.active = true;
-
-      const piece = pieceById.get(ds.id);
-      if (!piece) return;
-
-      const effY = ds.isTouch ? e.clientY + getTouchDragOffsetY(e.clientY) : e.clientY;
-      const pt = clientToBoard(e.clientX, effY);
-      const snapRadius = (ds.isTouch ? SNAP_TOUCH_RADIUS : SNAP_MOUSE_RADIUS) / Math.sqrt(mapZoom);
-      const isNear = !!pt && Math.hypot(pt.x - piece.targetX, pt.y - piece.targetY) <= snapRadius;
+    const startDragFromPending = (
+      pending: NonNullable<typeof pendingDragRef.current>,
+      clientX: number,
+      clientY: number,
+    ) => {
+      if (pending.longPressTimer) {
+        clearTimeout(pending.longPressTimer);
+      }
+      const piece = pieceById.get(pending.id);
+      const effY = pending.isTouch ? clientY + getTouchDragOffsetY(clientY) : clientY;
+      const pt = clientToBoard(clientX, effY);
+      const snapRadius = (pending.isTouch ? SNAP_TOUCH_RADIUS : SNAP_MOUSE_RADIUS) / Math.sqrt(mapZoom);
+      const isNear = !!piece && !!pt && Math.hypot(pt.x - piece.targetX, pt.y - piece.targetY) <= snapRadius;
 
       setDragging({
-        id: ds.id,
-        clientX: e.clientX,
-        clientY: e.clientY,
-        isTouch: ds.isTouch,
+        id: pending.id,
+        clientX,
+        clientY,
+        isTouch: pending.isTouch,
         isNearTarget: isNear,
       });
+      pendingDragRef.current = null;
+    };
+
+    const onMove = (e: PointerEvent) => {
+      // 1. ドラッグ待機状態から本ドラッグへの移行判定
+      if (pendingDragRef.current && !dragging) {
+        const pending = pendingDragRef.current;
+        const dx = e.clientX - pending.startX;
+        const dy = e.clientY - pending.startY;
+        const dist = Math.hypot(dx, dy);
+
+        if (pending.isTouch) {
+          if (pending.isGridLayout) {
+            // タブレット横（右側縦スクロール一覧）：上下移動はスクロール優先、左方向（地図側）へ引いたら即ドラッグ開始
+            if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * 1.1) {
+              clearPendingDrag();
+              return;
+            }
+            if (dx < -10 && Math.abs(dx) > Math.abs(dy) * 1.05) {
+              startDragFromPending(pending, e.clientX, e.clientY);
+              return;
+            }
+          } else {
+            // スマホ・タブレット縦（下部横スクロール一覧）：左右移動はスクロール優先、上方向（地図側）へ引いたら即ドラッグ開始
+            if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.1) {
+              clearPendingDrag();
+              return;
+            }
+            if (dy < -10 && Math.abs(dy) > Math.abs(dx) * 1.05) {
+              startDragFromPending(pending, e.clientX, e.clientY);
+              return;
+            }
+          }
+          return;
+        }
+
+        if (dist >= 7) {
+          startDragFromPending(pending, e.clientX, e.clientY);
+        }
+        return;
+      }
+
+      // 2. 本ドラッグ中の追従とターゲット吸着判定
+      if (dragging) {
+        const piece = pieceById.get(dragging.id);
+        if (!piece) return;
+
+        const effY = dragging.isTouch ? e.clientY + getTouchDragOffsetY(e.clientY) : e.clientY;
+        const pt = clientToBoard(e.clientX, effY);
+        const snapRadius = (dragging.isTouch ? SNAP_TOUCH_RADIUS : SNAP_MOUSE_RADIUS) / Math.sqrt(mapZoom);
+        const isNear = !!pt && Math.hypot(pt.x - piece.targetX, pt.y - piece.targetY) <= snapRadius;
+
+        setDragging({
+          id: dragging.id,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          isTouch: dragging.isTouch,
+          isNearTarget: isNear,
+        });
+      }
     };
 
     const onUp = (e: PointerEvent) => {
-      const ds = dragStartRef.current;
-      dragStartRef.current = null;
-      if (!ds) return;
+      clearPendingDrag();
+      if (!dragging) return;
 
-      if (ds.active) {
-        const piece = pieceById.get(ds.id);
-        setDragging(null);
-        if (piece && !placedIds.has(piece.sub.id)) {
-          const effY = ds.isTouch ? e.clientY + getTouchDragOffsetY(e.clientY) : e.clientY;
-          const pt = clientToBoard(e.clientX, effY);
-          const snapRadius = (ds.isTouch ? SNAP_TOUCH_RADIUS : SNAP_MOUSE_RADIUS) / Math.sqrt(mapZoom);
-          if (pt && Math.hypot(pt.x - piece.targetX, pt.y - piece.targetY) <= snapRadius) {
-            commitPlace(piece);
-          } else if (pt && pt.x >= 0 && pt.x <= BOARD_W && pt.y >= 0 && pt.y <= BOARD_H) {
-            triggerWrong(undefined, piece.sub.id);
-          }
+      const piece = pieceById.get(dragging.id);
+      if (piece && !placedIds.has(piece.sub.id)) {
+        const effY = dragging.isTouch ? e.clientY + getTouchDragOffsetY(e.clientY) : e.clientY;
+        const pt = clientToBoard(e.clientX, effY);
+        const snapRadius = (dragging.isTouch ? SNAP_TOUCH_RADIUS : SNAP_MOUSE_RADIUS) / Math.sqrt(mapZoom);
+        if (pt && Math.hypot(pt.x - piece.targetX, pt.y - piece.targetY) <= snapRadius) {
+          commitPlace(piece);
+        } else if (pt && pt.x >= 0 && pt.x <= BOARD_W && pt.y >= 0 && pt.y <= BOARD_H) {
+          triggerWrong(undefined, piece.sub.id);
         }
+      }
+      setDragging(null);
+    };
+
+    const onCancel = () => {
+      clearPendingDrag();
+      setDragging(null);
+    };
+
+    // タッチドラッグ中はブラウザのスクロールを完全にロック（iPad Safari / Androidタブレット対応）
+    const handleTouchMovePrevent = (e: TouchEvent) => {
+      if (dragging) {
+        e.preventDefault();
       }
     };
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("touchmove", handleTouchMovePrevent, { passive: false });
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("touchmove", handleTouchMovePrevent);
     };
   });
 
   const handlePiecePointerDown = (e: React.PointerEvent, piece: PieceGeom) => {
     if (isCleared) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     setHasStarted(true);
     setSelectedId(piece.sub.id);
     setHintLevel(0);
-    dragStartRef.current = {
+
+    const isTouch = e.pointerType === "touch";
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const isGridLayout = typeof window !== "undefined" && window.innerWidth >= 1024;
+    clearPendingDrag();
+
+    // タッチ操作時：180ms長押しでも即ドラッグ開始（iPad・スマホでのスクロール競合を回避）
+    const longPressTimer = isTouch
+      ? setTimeout(() => {
+          const pending = pendingDragRef.current;
+          if (pending && pending.id === piece.sub.id) {
+            const effY = startY + getTouchDragOffsetY(startY);
+            const pt = clientToBoard(startX, effY);
+            const snapRadius = SNAP_TOUCH_RADIUS / Math.sqrt(mapZoom);
+            const isNear = !!pt && Math.hypot(pt.x - piece.targetX, pt.y - piece.targetY) <= snapRadius;
+            setDragging({
+              id: piece.sub.id,
+              clientX: startX,
+              clientY: startY,
+              isTouch: true,
+              isNearTarget: isNear,
+            });
+            pendingDragRef.current = null;
+          }
+        }, 180)
+      : undefined;
+
+    pendingDragRef.current = {
       id: piece.sub.id,
-      startX: e.clientX,
-      startY: e.clientY,
-      isTouch: e.pointerType === "touch",
-      active: false,
+      startX,
+      startY,
+      isTouch,
+      isGridLayout,
+      ...(longPressTimer ? { longPressTimer } : {}),
     };
   };
 
-  const handleBoardSocketClick = (piece: PieceGeom) => {
+  const handleBoardSocketClick = (piece: PieceGeom, e?: React.MouseEvent<SVGElement>) => {
     if (isCleared || !activePiece) return;
     if (!targetIdSet.has(piece.sub.id) || placedIds.has(piece.sub.id)) return;
     if (piece.sub.id === activePiece.sub.id) {
       commitPlace(piece);
-    } else {
-      triggerWrong(piece.sub.nameJa, activePiece.sub.id);
+      return;
     }
+    // 東京・大阪・香川などの小さい都道府県でもタブレット／スマホのタップで配置しやすいよう許容範囲チェック
+    if (e) {
+      const pt = clientToBoard(e.clientX, e.clientY);
+      const snapRadius = SNAP_TOUCH_RADIUS / Math.sqrt(mapZoom);
+      if (pt && Math.hypot(pt.x - activePiece.targetX, pt.y - activePiece.targetY) <= snapRadius) {
+        commitPlace(activePiece);
+        return;
+      }
+    }
+    triggerWrong(piece.sub.nameJa, activePiece.sub.id);
   };
 
   const handleStepZoomIn = () => setMapZoom((z) => Math.min(MAX_MAP_ZOOM, +(z * 1.35).toFixed(2)));
@@ -574,13 +710,14 @@ export function RegionPuzzleBoard({
     const isPlaced = placedIds.has(piece.sub.id);
     const isHintTarget = hintLevel === 2 && activePiece?.sub.id === piece.sub.id;
     const isHintBlock = hintLevel >= 1 && activePiece?.sub.blockId === piece.sub.blockId && !isPlaced;
+    const isDragNearThis = dragging?.id === piece.sub.id && dragging.isNearTarget;
 
     let fill = "#e2e8f0";
     if (!isTarget) {
       fill = "#cbd5e1";
     } else if (isPlaced) {
       fill = getBlockColor(config, piece.sub.blockId);
-    } else if (isHintTarget) {
+    } else if (isDragNearThis || isHintTarget) {
       fill = "#38bdf8";
     } else if (isHintBlock) {
       fill = "#bae6fd";
@@ -592,8 +729,8 @@ export function RegionPuzzleBoard({
         d={piece.boardPath}
         fill={fill}
         fillOpacity={!isTarget ? 0.35 : isPlaced ? 0.94 : 0.92}
-        stroke={isHintTarget ? "#0284c7" : isPlaced ? "#ffffff" : "#94a3b8"}
-        strokeWidth={isHintTarget ? 2.2 / mapZoom : 0.85 / mapZoom}
+        stroke={isDragNearThis || isHintTarget ? "#0284c7" : isPlaced ? "#ffffff" : "#94a3b8"}
+        strokeWidth={isDragNearThis || isHintTarget ? 2.2 / mapZoom : 0.85 / mapZoom}
         strokeLinejoin="round"
         className={cn(
           "transition-colors duration-150 outline-none",
@@ -601,9 +738,9 @@ export function RegionPuzzleBoard({
           isHintTarget && "animate-pulse",
           justPlacedId === piece.sub.id && "puzzle-piece-just-placed",
         )}
-        onClick={() => {
+        onClick={(e) => {
           if (boardPanRef.current?.moved || suppressBoardClickRef.current) return;
-          handleBoardSocketClick(piece);
+          handleBoardSocketClick(piece, e);
         }}
       />
     );
@@ -1274,6 +1411,22 @@ export function RegionPuzzleBoard({
                     </g>
                   ))}
 
+                  {/* 選択中ピースの透明タップ判定アシスト（東京・大阪・香川など小さい県もタブレットで確実にタップ配置可能） */}
+                  {activePiece && !isCleared && !placedIds.has(activePiece.sub.id) && (
+                    <circle
+                      cx={activePiece.targetX}
+                      cy={activePiece.targetY}
+                      r={Math.max(14, 22 / Math.sqrt(mapZoom))}
+                      fill="transparent"
+                      className="cursor-pointer"
+                      style={{ pointerEvents: "all" }}
+                      onClick={(e) => {
+                        if (boardPanRef.current?.moved || suppressBoardClickRef.current) return;
+                        handleBoardSocketClick(activePiece, e);
+                      }}
+                    />
+                  )}
+
                   {/* 正解配置時の達成感バースト演出（波紋・パーティクル・COMBOテキスト） */}
                   <PuzzleBurstSvg bursts={bursts} scale={1 / Math.sqrt(mapZoom)} />
                 </g>
@@ -1387,7 +1540,10 @@ export function RegionPuzzleBoard({
               <p className="text-xs font-bold text-foreground">すべてのピースを配置しました！</p>
             </div>
           ) : (
-            <div className="flex items-center lg:items-stretch lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:content-start gap-2 overflow-x-auto lg:overflow-x-visible lg:flex-1 lg:min-h-0 lg:overflow-y-auto px-1 lg:px-0 py-1 lg:py-0 lg:pr-1 touch-pan-x lg:touch-pan-y [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+            <div
+              ref={dockContainerRef}
+              className="flex items-center lg:items-stretch lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:content-start gap-2 overflow-x-auto lg:overflow-x-visible lg:flex-1 lg:min-h-0 lg:overflow-y-auto px-1 lg:px-0 py-1 lg:py-0 lg:pr-1 touch-pan-x lg:touch-pan-y [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+            >
               {unplacedPieces.map((piece) => {
                 const isSelected = activePiece?.sub.id === piece.sub.id;
                 const isWrong = wrongFeedbackId === piece.sub.id;
@@ -1397,6 +1553,10 @@ export function RegionPuzzleBoard({
                 return (
                   <div
                     key={piece.sub.id}
+                    ref={(el) => {
+                      if (el) dockItemRefs.current.set(piece.sub.id, el);
+                      else dockItemRefs.current.delete(piece.sub.id);
+                    }}
                     role="button"
                     tabIndex={0}
                     onPointerDown={(e) => handlePiecePointerDown(e, piece)}
@@ -1521,9 +1681,8 @@ export function RegionPuzzleBoard({
         </div>
       )}
 
-      {/* モバイル向け：未配置ピース一覧ボトムシート（上矢印ボタンで展開） */}
-      {isMobile && (
-        <Drawer open={mobilePiecesSheetOpen} onOpenChange={setMobilePiecesSheetOpen}>
+      {/* モバイル・タブレット縦向け：未配置ピース一覧ボトムシート（上矢印ボタンで展開） */}
+      <Drawer open={mobilePiecesSheetOpen} onOpenChange={setMobilePiecesSheetOpen}>
           <DrawerContent className="max-h-[84dvh]">
             <div className="flex flex-col max-h-[78dvh]">
               <div className="flex items-center justify-between border-b border-border/60 px-4 py-2.5">
@@ -1618,7 +1777,6 @@ export function RegionPuzzleBoard({
             </div>
           </DrawerContent>
         </Drawer>
-      )}
 
       {/* 詳細パネル：モバイルは下から Drawer、PC・タブレットは右から Sheet でその場表示 */}
       {(() => {

@@ -6,8 +6,9 @@
  */
 
 let sharedAudioCtx: AudioContext | null = null;
+let unlockListenersAttached = false;
 
-function getAudioContext(): AudioContext | null {
+function ensureAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
   const AudioCtx =
     window.AudioContext ||
@@ -16,10 +17,50 @@ function getAudioContext(): AudioContext | null {
   if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
     sharedAudioCtx = new AudioCtx();
   }
-  if (sharedAudioCtx.state === "suspended") {
-    sharedAudioCtx.resume().catch(() => {});
-  }
   return sharedAudioCtx;
+}
+
+/**
+ * iPad / iOS Safari の自動再生制限を解除するため、最初のユーザー操作で
+ * AudioContext を resume し、1サンプルの無音バッファを再生して確実にアンロックする
+ */
+export function unlockPuzzleAudio(): void {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    ctx.resume().catch(() => {});
+  }
+  try {
+    const buffer = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    src.start(0);
+  } catch {
+    // ignore unlock errors
+  }
+}
+
+function attachGlobalAudioUnlock() {
+  if (unlockListenersAttached || typeof window === "undefined") return;
+  unlockListenersAttached = true;
+
+  const onFirstGesture = () => {
+    unlockPuzzleAudio();
+    if (sharedAudioCtx && sharedAudioCtx.state === "running") {
+      window.removeEventListener("touchstart", onFirstGesture, true);
+      window.removeEventListener("pointerdown", onFirstGesture, true);
+      window.removeEventListener("click", onFirstGesture, true);
+    }
+  };
+
+  window.addEventListener("touchstart", onFirstGesture, { capture: true, passive: true });
+  window.addEventListener("pointerdown", onFirstGesture, { capture: true, passive: true });
+  window.addEventListener("click", onFirstGesture, { capture: true, passive: true });
+}
+
+if (typeof window !== "undefined") {
+  attachGlobalAudioUnlock();
 }
 
 // Cメジャースケール・ペンタトニック（連続正解するほど心地よく上昇）
@@ -61,118 +102,128 @@ export function playPuzzleFeedbackSound(
   if (!enabled) return;
 
   try {
-    const ctx = getAudioContext();
+    const ctx = ensureAudioContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
 
-    if (type === "snap") {
-      const combo = Math.max(1, options?.combo ?? 1);
-      const isMilestone = !!options?.isMilestone || combo % 5 === 0;
-      const rootFreq = COMBO_SCALE[Math.min(combo - 1, COMBO_SCALE.length - 1)]!;
+    const scheduleSound = () => {
+      const now = ctx.currentTime;
 
-      // 1) ピースがカチッとハマる心地よいポップ・クリック音
-      const popOsc = ctx.createOscillator();
-      const popGain = ctx.createGain();
-      popOsc.type = "triangle";
-      popOsc.frequency.setValueAtTime(240, now);
-      popOsc.frequency.exponentialRampToValueAtTime(620, now + 0.035);
-      popGain.gain.setValueAtTime(0.14, now);
-      popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
-      popOsc.connect(popGain);
-      popGain.connect(ctx.destination);
-      popOsc.start(now);
-      popOsc.stop(now + 0.06);
+      if (type === "snap") {
+        const combo = Math.max(1, options?.combo ?? 1);
+        const isMilestone = !!options?.isMilestone || combo % 5 === 0;
+        const rootFreq = COMBO_SCALE[Math.min(combo - 1, COMBO_SCALE.length - 1)]!;
 
-      // 2) メインの透明感あるチャイム音（コンボで音階上昇）
-      const mainOsc = ctx.createOscillator();
-      const mainGain = ctx.createGain();
-      mainOsc.type = "sine";
-      mainOsc.frequency.setValueAtTime(rootFreq, now + 0.015);
-      mainOsc.frequency.exponentialRampToValueAtTime(rootFreq * 1.25, now + 0.09);
-      mainGain.gain.setValueAtTime(0.001, now);
-      mainGain.gain.linearRampToValueAtTime(0.16, now + 0.025);
-      mainGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      mainOsc.connect(mainGain);
-      mainGain.connect(ctx.destination);
-      mainOsc.start(now + 0.01);
-      mainOsc.stop(now + 0.25);
+        // 1) ピースがカチッとハマる心地よいポップ・クリック音
+        const popOsc = ctx.createOscillator();
+        const popGain = ctx.createGain();
+        popOsc.type = "triangle";
+        popOsc.frequency.setValueAtTime(240, now);
+        popOsc.frequency.exponentialRampToValueAtTime(620, now + 0.035);
+        popGain.gain.setValueAtTime(0.16, now);
+        popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+        popOsc.connect(popGain);
+        popGain.connect(ctx.destination);
+        popOsc.start(now);
+        popOsc.stop(now + 0.06);
 
-      // 3) 3コンボ以上はキラキラした倍音ハーモニーを追加
-      if (combo >= 3) {
-        const harmOsc = ctx.createOscillator();
-        const harmGain = ctx.createGain();
-        harmOsc.type = "triangle";
-        harmOsc.frequency.setValueAtTime(rootFreq * 1.5, now + 0.055);
-        harmGain.gain.setValueAtTime(0.09, now + 0.055);
-        harmGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-        harmOsc.connect(harmGain);
-        harmGain.connect(ctx.destination);
-        harmOsc.start(now + 0.055);
-        harmOsc.stop(now + 0.31);
-      }
+        // 2) メインの透明感あるチャイム音（コンボで音階上昇）
+        const mainOsc = ctx.createOscillator();
+        const mainGain = ctx.createGain();
+        mainOsc.type = "sine";
+        mainOsc.frequency.setValueAtTime(rootFreq, now + 0.015);
+        mainOsc.frequency.exponentialRampToValueAtTime(rootFreq * 1.25, now + 0.09);
+        mainGain.gain.setValueAtTime(0.001, now);
+        mainGain.gain.linearRampToValueAtTime(0.18, now + 0.025);
+        mainGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+        mainOsc.connect(mainGain);
+        mainGain.connect(ctx.destination);
+        mainOsc.start(now + 0.01);
+        mainOsc.stop(now + 0.25);
 
-      // 4) マイルストーン（5コンボごと / 折り返し等）は華やかな3音アルペジオ
-      if (isMilestone) {
-        const chord = [rootFreq, rootFreq * 1.25, rootFreq * 1.5];
-        chord.forEach((freq, idx) => {
+        // 3) 3コンボ以上はキラキラした倍音ハーモニーを追加
+        if (combo >= 3) {
+          const harmOsc = ctx.createOscillator();
+          const harmGain = ctx.createGain();
+          harmOsc.type = "triangle";
+          harmOsc.frequency.setValueAtTime(rootFreq * 1.5, now + 0.055);
+          harmGain.gain.setValueAtTime(0.1, now + 0.055);
+          harmGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+          harmOsc.connect(harmGain);
+          harmGain.connect(ctx.destination);
+          harmOsc.start(now + 0.055);
+          harmOsc.stop(now + 0.31);
+        }
+
+        // 4) マイルストーン（5コンボごと / 折り返し等）は華やかな3音アルペジオ
+        if (isMilestone) {
+          const chord = [rootFreq, rootFreq * 1.25, rootFreq * 1.5];
+          chord.forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            const t = now + 0.04 + idx * 0.045;
+            osc.frequency.setValueAtTime(freq, t);
+            gain.gain.setValueAtTime(0.11, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(t);
+            osc.stop(t + 0.34);
+          });
+        }
+      } else if (type === "wrong") {
+        // 優しめの低音ダブルタップ（不快感のないミス通知）
+        [210, 160].forEach((freq, idx) => {
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
-          osc.type = "sine";
-          const t = now + 0.04 + idx * 0.045;
+          const t = now + idx * 0.075;
+          osc.type = "triangle";
           osc.frequency.setValueAtTime(freq, t);
-          gain.gain.setValueAtTime(0.1, t);
-          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+          gain.gain.setValueAtTime(0.12, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
           osc.connect(gain);
           gain.connect(ctx.destination);
           osc.start(t);
-          osc.stop(t + 0.34);
+          osc.stop(t + 0.12);
+        });
+      } else if (type === "hint") {
+        [659.25, 880].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const t = now + idx * 0.07;
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.1, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.22);
+        });
+      } else if (type === "clear") {
+        // クリア時の華やかなファンファーレ和音
+        const notes = [523.25, 659.25, 783.99, 987.77, 1046.5];
+        notes.forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const t = now + i * 0.085;
+          osc.type = i === notes.length - 1 ? "triangle" : "sine";
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.16, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + (i === notes.length - 1 ? 0.65 : 0.34));
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + (i === notes.length - 1 ? 0.68 : 0.36));
         });
       }
-    } else if (type === "wrong") {
-      // 優しめの低音ダブルタップ（不快感のないミス通知）
-      [210, 160].forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        const t = now + idx * 0.075;
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(freq, t);
-        gain.gain.setValueAtTime(0.11, t);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(t);
-        osc.stop(t + 0.12);
-      });
-    } else if (type === "hint") {
-      [659.25, 880].forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        const t = now + idx * 0.07;
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, t);
-        gain.gain.setValueAtTime(0.09, t);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(t);
-        osc.stop(t + 0.22);
-      });
-    } else if (type === "clear") {
-      // クリア時の華やかなファンファーレ和音
-      const notes = [523.25, 659.25, 783.99, 987.77, 1046.5];
-      notes.forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        const t = now + i * 0.085;
-        osc.type = i === notes.length - 1 ? "triangle" : "sine";
-        osc.frequency.setValueAtTime(freq, t);
-        gain.gain.setValueAtTime(0.15, t);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + (i === notes.length - 1 ? 0.65 : 0.34));
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(t);
-        osc.stop(t + (i === notes.length - 1 ? 0.68 : 0.36));
-      });
+    };
+
+    // iPad / iOS Safari では suspended のまま start すると無音になるため、resume 完了後に再生する
+    if (ctx.state === "suspended") {
+      ctx.resume().then(scheduleSound).catch(() => {});
+    } else {
+      scheduleSound();
     }
   } catch {
     // ignore audio errors
