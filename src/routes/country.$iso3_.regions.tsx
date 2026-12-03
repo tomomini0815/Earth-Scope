@@ -291,33 +291,44 @@ function CountryRegionsPage() {
               <div className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-card to-transparent sm:hidden" />
             </div>
 
-            {/* 地方タブ行の右端：一覧ボタン */}
-            <button
-              type="button"
-              onClick={() => {
-                if (isMobile) {
-                  setIsListSheetOpen(true);
-                } else {
-                  setIsDesktopListOpen((o) => !o);
-                }
-              }}
-              aria-expanded={!isMobile ? isDesktopListOpen : isListSheetOpen}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap touch-manipulation",
-                (!isMobile && isDesktopListOpen) || (isMobile && isListSheetOpen)
-                  ? "border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300"
-                  : "border-border/80 bg-background text-foreground hover:border-sky-500/50 hover:bg-secondary/60",
-              )}
-            >
-              <List className="size-3.5 text-sky-500 shrink-0" />
-              <span>一覧</span>
-              {!isMobile &&
-                (isDesktopListOpen ? (
-                  <ChevronUp className="size-3 text-muted-foreground" />
-                ) : (
-                  <ChevronDown className="size-3 text-muted-foreground" />
-                ))}
-            </button>
+            {/* 地方タブ行の右端：一覧ボタン（＋タブレット・PCは右隣にパズルボタン） */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isMobile) {
+                    setIsListSheetOpen(true);
+                  } else {
+                    setIsDesktopListOpen((o) => !o);
+                  }
+                }}
+                aria-expanded={!isMobile ? isDesktopListOpen : isListSheetOpen}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap touch-manipulation",
+                  (!isMobile && isDesktopListOpen) || (isMobile && isListSheetOpen)
+                    ? "border-sky-500 bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                    : "border-border/80 bg-background text-foreground hover:border-sky-500/50 hover:bg-secondary/60",
+                )}
+              >
+                <List className="size-3.5 text-sky-500 shrink-0" />
+                <span>一覧</span>
+                {!isMobile &&
+                  (isDesktopListOpen ? (
+                    <ChevronUp className="size-3 text-muted-foreground" />
+                  ) : (
+                    <ChevronDown className="size-3 text-muted-foreground" />
+                  ))}
+              </button>
+
+              <Link
+                to="/puzzle"
+                search={{ region: country.iso3.toLowerCase() }}
+                className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition-colors whitespace-nowrap touch-manipulation"
+              >
+                <Puzzle className="size-3.5 text-sky-500 shrink-0" />
+                <span>パズル</span>
+              </Link>
+            </div>
           </div>
 
           {/* PC・タブレット向け：トップバー内に展開する47都道府県一覧パネル */}
@@ -389,7 +400,7 @@ function CountryRegionsPage() {
             ref={mapContainerRef}
             className={cn(
               "lg:col-span-7 xl:col-span-8 lg:h-[min(76vh,660px)]",
-              isMobile && sheetSnap !== "peek" ? "pb-[48dvh]" : isMobile ? "pb-20" : "",
+              isMobile && sheetSnap !== "peek" ? "pb-[48dvh]" : isMobile ? "pb-16" : "",
             )}
           >
             <div
@@ -397,7 +408,7 @@ function CountryRegionsPage() {
                 "w-full transition-[height] duration-300 ease-out lg:h-full",
                 isMobile && sheetSnap !== "peek"
                   ? "h-[47dvh] min-h-[310px]"
-                  : "h-[calc(100dvh-17.5rem)] min-h-[320px] max-h-[540px] sm:h-[520px] sm:max-h-none",
+                  : "h-[calc(100dvh-17.25rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-h-[320px] sm:h-[520px]",
               )}
             >
               <CountryRegionMap
@@ -411,7 +422,7 @@ function CountryRegionsPage() {
                   <Link
                     to="/puzzle"
                     search={{ region: country.iso3.toLowerCase() }}
-                    className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-background/92 px-2.5 py-1 text-[11px] font-bold text-sky-700 dark:text-sky-300 shadow-sm backdrop-blur-md hover:bg-sky-500/15 transition-colors whitespace-nowrap touch-manipulation"
+                    className="sm:hidden inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-background/92 px-2.5 py-1 text-[11px] font-bold text-sky-700 dark:text-sky-300 shadow-sm backdrop-blur-md hover:bg-sky-500/15 transition-colors whitespace-nowrap touch-manipulation"
                   >
                     <Puzzle className="size-3.5 text-sky-500 shrink-0" />
                     <span>パズル</span>

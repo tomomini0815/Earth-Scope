@@ -204,7 +204,6 @@ export function CountryRegionMap({
       return;
     }
 
-    if (zoom <= 1.01) return;
     dragRef.current = {
       startX: e.clientX,
       startY: e.clientY,
@@ -266,7 +265,11 @@ export function CountryRegionMap({
       const rect = svgRef.current.getBoundingClientRect();
       const sx = width / Math.max(1, rect.width);
       const sy = height / Math.max(1, rect.height);
-      setPan({ x: d.origX + dx * sx, y: d.origY + dy * sy });
+      const maxPanX = width * 0.48 * zoom;
+      const maxPanY = height * 0.48 * zoom;
+      const nextX = Math.max(-maxPanX, Math.min(maxPanX, d.origX + dx * sx));
+      const nextY = Math.max(-maxPanY, Math.min(maxPanY, d.origY + dy * sy));
+      setPan({ x: nextX, y: nextY });
     }
   };
 
@@ -511,10 +514,7 @@ export function CountryRegionMap({
           ref={svgRef}
           viewBox={`0 0 ${width} ${height}`}
           preserveAspectRatio="xMidYMid meet"
-          className={cn(
-            "block w-full h-full touch-none",
-            zoom > 1.01 ? "cursor-grab active:cursor-grabbing" : "",
-          )}
+          className="block w-full h-full touch-none cursor-grab active:cursor-grabbing"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}

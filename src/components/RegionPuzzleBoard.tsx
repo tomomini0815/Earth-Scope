@@ -188,6 +188,7 @@ export function RegionPuzzleBoard({
   const [detailSubId, setDetailSubId] = useState<string | null>(null);
   const [mobilePiecesSheetOpen, setMobilePiecesSheetOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const [pieceSearchQuery, setPieceSearchQuery] = useState("");
   const dockContainerRef = useRef<HTMLDivElement | null>(null);
   const dockItemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -380,6 +381,25 @@ export function RegionPuzzleBoard({
     }
     return unplacedPieces[0] ?? null;
   }, [selectedId, placedIds, pieceById, unplacedPieces]);
+
+  // モバイル設定メニューが開いている時、他の場所をタップ／クリックしたら確実に閉じる
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleOutside = (e: PointerEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", handleOutside, true);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutside, true);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [mobileMenuOpen]);
 
   // 選択中のピースが変わったらカルーセル横スクロールを中央へ自動追従（世界パズルと完全統一）
   useEffect(() => {
@@ -885,7 +905,10 @@ export function RegionPuzzleBoard({
               </div>
 
               {/* 右上：モバイル＝ヒント＆設定メニュー、PC＝ズーム操作群（世界パズルと完全統一） */}
-              <div className="pointer-events-auto relative flex items-center gap-1 bg-background/88 backdrop-blur-md border border-border/75 p-0.5 sm:p-1 rounded-xl shadow-sm shrink-0">
+              <div
+                ref={mobileMenuRef}
+                className="pointer-events-auto relative flex items-center gap-1 bg-background/88 backdrop-blur-md border border-border/75 p-0.5 sm:p-1 rounded-xl shadow-sm shrink-0"
+              >
                 {/* モバイル用操作：高頻度の「ヒント」＋設定メニュー集約 */}
                 {activePiece && !isCleared && (
                   <button
@@ -923,12 +946,7 @@ export function RegionPuzzleBoard({
 
                 {/* モバイル設定ポップオーバー（世界パズルと完全統一デザイン） */}
                 {mobileMenuOpen && (
-                  <>
-                    <div
-                      className="lg:hidden fixed inset-0 z-20"
-                      onClick={() => setMobileMenuOpen(false)}
-                    />
-                    <div className="lg:hidden absolute right-0 top-10 z-30 w-48 rounded-2xl bg-card/98 backdrop-blur-md border border-border shadow-xl p-1.5 space-y-0.5 animate-in fade-in zoom-in-95 duration-150">
+                  <div className="lg:hidden absolute right-0 top-10 z-30 w-48 rounded-2xl bg-card/98 backdrop-blur-md border border-border shadow-xl p-1.5 space-y-0.5 animate-in fade-in zoom-in-95 duration-150">
                       {config.countryIso3 === "JPN" && (
                         <>
                           <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-secondary/60">
@@ -1023,6 +1041,19 @@ export function RegionPuzzleBoard({
 
                       <div className="my-1 border-t border-border/60" />
 
+                      <Link
+                        to="/country/$iso3/regions"
+                        params={{ iso3: config.countryIso3.toLowerCase() }}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-sky-500/10 text-xs font-bold text-sky-600 dark:text-sky-400 cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <MapIcon className="size-4" />
+                          <span>{country?.nameJa ?? ""}地図を見る</span>
+                        </span>
+                        <span className="text-[11px]">↗</span>
+                      </Link>
+
                       <button
                         type="button"
                         onClick={() => {
@@ -1035,7 +1066,6 @@ export function RegionPuzzleBoard({
                         <span>最初からやり直す</span>
                       </button>
                     </div>
-                  </>
                 )}
 
                 {/* PC用操作：ズーム（世界パズルと完全統一） */}
@@ -1218,10 +1248,7 @@ export function RegionPuzzleBoard({
                 ref={boardSvgRef}
                 viewBox={`0 0 ${BOARD_W} ${BOARD_H}`}
                 preserveAspectRatio="xMidYMid meet"
-                className={cn(
-                  "w-full h-full block touch-none",
-                  mapZoom > 1.01 ? "cursor-grab active:cursor-grabbing" : "",
-                )}
+                className="w-full h-full block touch-none cursor-grab active:cursor-grabbing"
                 onPointerDown={(e) => {
                   if (dragging) return;
                   boardPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1241,7 +1268,6 @@ export function RegionPuzzleBoard({
                     suppressBoardClickRef.current = true;
                     return;
                   }
-                  if (mapZoom <= 1.01) return;
                   boardPanRef.current = {
                     startX: e.clientX,
                     startY: e.clientY,
@@ -1301,7 +1327,11 @@ export function RegionPuzzleBoard({
                     const rect = boardSvgRef.current.getBoundingClientRect();
                     const sx = BOARD_W / Math.max(1, rect.width);
                     const sy = BOARD_H / Math.max(1, rect.height);
-                    setMapPan({ x: p.origX + dx * sx, y: p.origY + dy * sy });
+                    const maxPanX = BOARD_W * 0.48 * mapZoom;
+                    const maxPanY = BOARD_H * 0.48 * mapZoom;
+                    const nextX = Math.max(-maxPanX, Math.min(maxPanX, p.origX + dx * sx));
+                    const nextY = Math.max(-maxPanY, Math.min(maxPanY, p.origY + dy * sy));
+                    setMapPan({ x: nextX, y: nextY });
                   }
                 }}
                 onPointerUp={(e) => {
@@ -1449,17 +1479,28 @@ export function RegionPuzzleBoard({
               </span>
             </div>
 
-            {unplacedPieces.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setMobilePiecesSheetOpen(true)}
-                aria-label="ピース一覧を開く"
-                title="ピース一覧を開く"
-                className="size-7 rounded-full bg-secondary/80 border border-border/70 text-foreground hover:bg-secondary flex items-center justify-center cursor-pointer active:scale-95 transition-all shrink-0 touch-manipulation"
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Link
+                to="/country/$iso3/regions"
+                params={{ iso3: config.countryIso3.toLowerCase() }}
+                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-sky-500/12 border border-sky-500/35 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 active:scale-95 transition-all shrink-0 touch-manipulation"
               >
-                <ChevronUp className="size-4 stroke-[2.4]" />
-              </button>
-            )}
+                <MapIcon className="size-3 shrink-0" />
+                <span>{country?.nameJa ?? ""}地図</span>
+              </Link>
+
+              {unplacedPieces.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMobilePiecesSheetOpen(true)}
+                  aria-label="ピース一覧を開く"
+                  title="ピース一覧を開く"
+                  className="size-7 rounded-full bg-secondary/80 border border-border/70 text-foreground hover:bg-secondary flex items-center justify-center cursor-pointer active:scale-95 transition-all shrink-0 touch-manipulation"
+                >
+                  <ChevronUp className="size-4 stroke-[2.4]" />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* モバイル用：ヒント発動時のみ表示する1行エリア＆庁所在地バー */}

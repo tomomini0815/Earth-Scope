@@ -1,5 +1,6 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useMatches } from "@tanstack/react-router";
 import { HeaderQuickSearch } from "@/components/HeaderQuickSearch";
+import { cn } from "@/lib/utils";
 
 const nav = [
   { to: "/", label: "地図" },
@@ -10,6 +11,14 @@ const nav = [
 ] as const;
 
 export function SiteHeader({ hiddenOnMobile }: { hiddenOnMobile?: boolean }) {
+  const matches = useMatches();
+  const routeIds = matches.map((m) => m.routeId);
+  const isNavActive = (to: (typeof nav)[number]["to"]) => {
+    if (to === "/") {
+      return routeIds.some((id) => id === "/" || id.startsWith("/country/"));
+    }
+    return routeIds.some((id) => id === to || id.startsWith(`${to}/`));
+  };
   return (
     <header
       className={
@@ -50,17 +59,23 @@ export function SiteHeader({ hiddenOnMobile }: { hiddenOnMobile?: boolean }) {
 
           {/* デスクトップ専用ナビゲーション — モバイルは MobileBottomNav を使用 */}
           <nav className="hidden sm:flex items-center gap-1 text-sm shrink-0">
-            {nav.map((item) => (
-              <Link
-                key={item.to}
-                to={item.to}
-                activeOptions={{ exact: item.to === "/", includeSearch: false }}
-                className="rounded-full px-3 py-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-secondary-foreground"
-                activeProps={{ className: "bg-primary text-primary-foreground font-semibold" }}
-              >
-                {item.label}
-              </Link>
-            ))}
+            {nav.map((item) => {
+              const isActive = isNavActive(item.to);
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={cn(
+                    "rounded-full px-3 py-1.5 transition-colors",
+                    isActive
+                      ? "bg-primary text-primary-foreground font-semibold"
+                      : "text-muted-foreground hover:bg-secondary hover:text-secondary-foreground",
+                  )}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
           </nav>
         </div>
       </div>

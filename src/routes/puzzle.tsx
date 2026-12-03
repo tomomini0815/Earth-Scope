@@ -608,6 +608,8 @@ function PuzzlePage() {
   useEffect(() => {
     if (regionParam && getCountryRegionConfig(regionParam)) {
       setActiveRegionIso3(regionParam.toUpperCase());
+    } else if (!regionParam) {
+      setActiveRegionIso3(null);
     }
   }, [regionParam]);
   const activeRegionConfig = activeRegionIso3 ? getCountryRegionConfig(activeRegionIso3) : undefined;
@@ -672,6 +674,7 @@ function PuzzlePage() {
   // モバイル・タブレット用の一覧ボトムシート開閉＆国名検索＆設定メニュー
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const [pieceSearchQuery, setPieceSearchQuery] = useState("");
   const dockContainerRef = useRef<HTMLDivElement | null>(null);
   const dockItemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -1177,6 +1180,25 @@ function PuzzlePage() {
     // ステージまたは表示モード切替時のみ初期のちょっと拡大を適用（ピース配置・選択では動かさない）
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stageId, viewMode, includeMicrostates]);
+
+  // モバイル設定メニューが開いている時、他の場所をタップ／クリックしたら確実に閉じる
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleOutside = (e: PointerEvent) => {
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", handleOutside, true);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutside, true);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [mobileMenuOpen]);
 
   // ボトムシートが開いている間は背景の縦スクロールを抑止
   useEffect(() => {
@@ -1873,7 +1895,10 @@ function PuzzlePage() {
                 </div>
 
                 {/* 右上：モバイル＝ヒント＆地球儀切替＆設定メニュー、PC＝ズーム操作群 */}
-                <div className="pointer-events-auto relative flex items-center gap-1 bg-background/88 backdrop-blur-md border border-border/75 p-0.5 sm:p-1 rounded-xl shadow-sm shrink-0">
+                <div
+                  ref={mobileMenuRef}
+                  className="pointer-events-auto relative flex items-center gap-1 bg-background/88 backdrop-blur-md border border-border/75 p-0.5 sm:p-1 rounded-xl shadow-sm shrink-0"
+                >
                   {activePiece && !isCleared && (
                     <button
                       type="button"
@@ -1929,12 +1954,7 @@ function PuzzlePage() {
 
                   {/* モバイル設定ポップオーバー */}
                   {mobileMenuOpen && (
-                    <>
-                      <div
-                        className="lg:hidden fixed inset-0 z-20"
-                        onClick={() => setMobileMenuOpen(false)}
-                      />
-                      <div className="lg:hidden absolute right-0 top-10 z-30 w-44 rounded-2xl bg-card/98 backdrop-blur-md border border-border shadow-xl p-1.5 space-y-0.5 animate-in fade-in zoom-in-95 duration-150">
+                    <div className="lg:hidden absolute right-0 top-10 z-30 w-44 rounded-2xl bg-card/98 backdrop-blur-md border border-border shadow-xl p-1.5 space-y-0.5 animate-in fade-in zoom-in-95 duration-150">
                         <button
                           type="button"
                           onClick={() => {
@@ -2029,7 +2049,6 @@ function PuzzlePage() {
                           <span>最初からやり直す</span>
                         </button>
                       </div>
-                    </>
                   )}
 
                   {/* PC用ズームコントロール（周辺拡大トグル・縮小・拡大のみ、矢印2つアイコンなし） */}

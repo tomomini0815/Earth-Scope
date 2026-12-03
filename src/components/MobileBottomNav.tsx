@@ -1,4 +1,4 @@
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link, useMatches } from "@tanstack/react-router";
 import { Globe2, HelpCircle, BarChart3, Puzzle, UserCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -10,18 +10,16 @@ const nav = [
   { to: "/mypage", label: "マイページ", icon: UserCircle2 },
 ] as const;
 
-function normalizePathname(pathname: string): string {
-  const base = (import.meta.env.BASE_URL || "/").replace(/\/+$/, "");
-  let p = pathname;
-  if (base && base !== "/" && p.startsWith(base)) {
-    p = p.slice(base.length) || "/";
-  }
-  return p.startsWith("/") ? p : `/${p}`;
-}
-
 export function MobileBottomNav() {
-  const rawPathname = useRouterState({ select: (s) => s.location.pathname });
-  const pathname = normalizePathname(rawPathname);
+  const matches = useMatches();
+  const routeIds = matches.map((m) => m.routeId);
+
+  const isNavActive = (to: (typeof nav)[number]["to"]) => {
+    if (to === "/") {
+      return routeIds.some((id) => id === "/" || id.startsWith("/country/"));
+    }
+    return routeIds.some((id) => id === to || id.startsWith(`${to}/`));
+  };
 
   return (
     <nav
@@ -30,15 +28,11 @@ export function MobileBottomNav() {
     >
       <div className="grid grid-cols-5 h-14">
         {nav.map(({ to, label, icon: Icon }) => {
-          const isActive =
-            to === "/"
-              ? pathname === "/" || pathname.startsWith("/country/")
-              : pathname === to || pathname.startsWith(`${to}/`);
+          const isActive = isNavActive(to);
           return (
             <Link
               key={to}
               to={to}
-              activeOptions={{ exact: to === "/", includeSearch: false }}
               className={cn(
                 "flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] transition-all duration-150 active:scale-95",
                 isActive
