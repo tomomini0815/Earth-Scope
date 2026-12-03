@@ -17,6 +17,7 @@ import {
 
 import { CountryRegionMap, type RegionColorMode } from "@/components/CountryRegionMap";
 import { FlagImage } from "@/components/FlagImage";
+import { MobileSnapSheet, type SheetSnap } from "@/components/MobileSnapSheet";
 import { RegionDetailPanel } from "@/components/RegionDetailPanel";
 import { SiteHeader } from "@/components/SiteHeader";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
@@ -63,8 +64,6 @@ export const Route = createFileRoute("/country/$iso3_/regions")({
   notFoundComponent: RegionsNotFound,
 });
 
-type SheetSnap = "peek" | "half" | "full" | "max";
-
 function CountryRegionsPage() {
   const { country, regionConfig } = Route.useLoaderData();
   const { region: initialRegionParam } = Route.useSearch();
@@ -86,13 +85,10 @@ function CountryRegionsPage() {
   const [filterText, setFilterText] = useState("");
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>("peek");
   const [regionTab, setRegionTab] = useState<"geo" | "culture" | "history">("geo");
-  const [sheetDragOffset, setSheetDragOffset] = useState(0);
-  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
   const [isListSheetOpen, setIsListSheetOpen] = useState(false);
   const [isDesktopListOpen, setIsDesktopListOpen] = useState(false);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const sheetDragRef = useRef<{ startY: number; startTime: number } | null>(null);
 
   const isDetailOpenMobile = isMobile && sheetSnap !== "peek";
 
@@ -174,56 +170,15 @@ function CountryRegionsPage() {
     }
   };
 
-  const handleSheetPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    sheetDragRef.current = { startY: e.clientY, startTime: Date.now() };
-    setIsDraggingSheet(true);
-    setSheetDragOffset(0);
-  };
-
-  const handleSheetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const ds = sheetDragRef.current;
-    if (!ds) return;
-    setSheetDragOffset(e.clientY - ds.startY);
-  };
-
-  const handleSheetPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const ds = sheetDragRef.current;
-    sheetDragRef.current = null;
-    setIsDraggingSheet(false);
-    setSheetDragOffset(0);
-    if (!ds) return;
-
-    const dy = e.clientY - ds.startY;
-    const elapsed = Math.max(1, Date.now() - ds.startTime);
-    const velocity = dy / elapsed; // px/ms
-
-    // ほとんど動かしていない場合はタップ扱い（peek → half → full → max → peek 循環）
-    if (Math.abs(dy) < 10) {
-      setSheetSnap((cur) => {
-        const next: SheetSnap =
-          cur === "peek" ? "half" : cur === "half" ? "full" : cur === "full" ? "max" : "peek";
-        if (next === "half") window.setTimeout(scrollToMapFocus, 40);
-        if (next === "peek") window.scrollTo({ top: 0, behavior: "smooth" });
-        return next;
-      });
-      return;
-    }
-
-    // 強めの上スワイプ / 下スワイプ（4段階：peek ⇄ half ⇄ full ⇄ max）
-    if (dy < -45 || velocity < -0.35) {
-      setSheetSnap((cur) => {
-        const next: SheetSnap = cur === "peek" ? "half" : cur === "half" ? "full" : "max";
-        if (next === "half") window.setTimeout(scrollToMapFocus, 40);
-        return next;
-      });
-    } else if (dy > 45 || velocity > 0.35) {
-      setSheetSnap((cur) => {
-        const next: SheetSnap = cur === "max" ? "full" : cur === "full" ? "half" : "peek";
-        if (next === "peek") window.scrollTo({ top: 0, behavior: "smooth" });
-        return next;
-      });
-    }
+  const handleSheetSnapChange = (next: SheetSnap) => {
+    setSheetSnap((cur) => {
+      if (cur === "peek" && next !== "peek") {
+        window.setTimeout(scrollToMapFocus, 40);
+      } else if (next === "peek") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+      return next;
+    });
   };
 
   const handleSelectNeighbor = (neighborName: string) => {
@@ -494,35 +449,14 @@ function CountryRegionsPage() {
         </section>
       </main>
 
-      {/* モバイル向け：Google Maps 型 3段階スナップ・ボトムシート（背景暗転なし・地図を直接操作可能） */}
+      {/* モバイル向け：Google Maps 型 4段階スナップ・ボトムシート（GPU滑らかドラッグ＆フリック対応） */}
       {isMobile && selectedSub && (
-        <div
-          className={cn(
-            "fixed inset-x-0 z-30 flex flex-col rounded-t-2xl border-t border-border/80 bg-background/98 shadow-[0_-8px_30px_rgba(0,0,0,0.12)] backdrop-blur-xl",
-            !isDraggingSheet && "transition-[height] duration-300 ease-out",
-          )}
-          style={{
-            bottom: "calc(3.5rem + env(safe-area-inset-bottom, 0px))",
-            height:
-              sheetSnap === "peek"
-                ? "64px"
-                : sheetSnap === "half"
-                  ? "47dvh"
-                  : sheetSnap === "full"
-                    ? "66dvh"
-                    : "calc(100dvh - 4rem)",
-            transform: isDraggingSheet ? `translateY(${Math.max(-140, Math.min(180, sheetDragOffset))}px)` : undefined,
-          }}
-        >
-          {/* ドラッグハンドルバー（上下スワイプまたはタップで peek / half / full 切替） */}
-          <div
-            onPointerDown={handleSheetPointerDown}
-            onPointerMove={handleSheetPointerMove}
-            onPointerUp={handleSheetPointerUp}
-            onPointerCancel={handleSheetPointerUp}
-            className="flex shrink-0 flex-col items-center justify-center px-4 pt-2 pb-1.5 cursor-grab active:cursor-grabbing touch-none select-none border-b border-border/40"
-          >
-            <div className="h-1 w-10 rounded-full bg-muted-foreground/35 mb-1.5" />
+        <MobileSnapSheet
+          snap={sheetSnap}
+          onSnapChange={handleSheetSnapChange}
+          autoExpandScrollTop={80}
+          headerClassName="px-4"
+          header={
             <div className="flex w-full items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <span
@@ -532,7 +466,12 @@ function CountryRegionsPage() {
                 <span className="text-sm font-extrabold leading-snug text-foreground break-words">
                   {selectedSub.nameJa}
                 </span>
-                <span className="text-[11px] text-muted-foreground shrink-0">{selectedSub.capital}</span>
+                <span className="text-[10px] font-semibold text-muted-foreground rounded border border-border/70 px-1.5 py-0 leading-tight shrink-0">
+                  {regionConfig.blocks.find((b) => b.id === selectedSub.blockId)?.label ?? ""}
+                </span>
+                <span className="text-[11px] text-muted-foreground truncate">
+                  {regionConfig.capitalLabel}: {selectedSub.capital}
+                </span>
               </div>
 
               {sheetSnap === "peek" ? (
@@ -541,8 +480,7 @@ function CountryRegionsPage() {
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSheetSnap("half");
-                    window.setTimeout(scrollToMapFocus, 40);
+                    handleSheetSnapChange("half");
                   }}
                   className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-600 dark:text-sky-400 active:scale-95 transition-transform cursor-pointer touch-manipulation"
                 >
@@ -555,8 +493,7 @@ function CountryRegionsPage() {
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSheetSnap("peek");
-                    window.scrollTo({ top: 0, behavior: "smooth" });
+                    handleSheetSnapChange("peek");
                   }}
                   aria-label="閉じる"
                   className="flex size-7 shrink-0 items-center justify-center rounded-full bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs active:scale-90 transition-transform cursor-pointer touch-manipulation"
@@ -565,30 +502,18 @@ function CountryRegionsPage() {
                 </button>
               )}
             </div>
-          </div>
-
-          {/* シート本体（half / full 時に詳細パネルをスクロール表示：スクロールで自動で68%へ拡大） */}
-          {sheetSnap !== "peek" && (
-            <div
-              onScroll={(e) => {
-                if (sheetSnap === "half" && e.currentTarget.scrollTop > 80) {
-                  setSheetSnap("full");
-                }
-              }}
-              className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
-            >
-              <RegionDetailPanel
-                key={selectedSub.id}
-                config={regionConfig}
-                subdivision={selectedSub}
-                inSheet
-                activeTab={regionTab}
-                onTabChange={setRegionTab}
-                onSelectNeighbor={handleSelectNeighbor}
-              />
-            </div>
-          )}
-        </div>
+          }
+        >
+          <RegionDetailPanel
+            key={selectedSub.id}
+            config={regionConfig}
+            subdivision={selectedSub}
+            inSheet
+            activeTab={regionTab}
+            onTabChange={setRegionTab}
+            onSelectNeighbor={handleSelectNeighbor}
+          />
+        </MobileSnapSheet>
       )}
 
       {/* モバイル向けボトムシート：47都道府県一覧（検索＋地方別グルーピング） */}

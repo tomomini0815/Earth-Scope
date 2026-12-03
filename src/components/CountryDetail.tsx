@@ -391,81 +391,102 @@ export function CountryDetail({
         </div>
       </div>
 
-      <div className={cn("flex flex-wrap items-start justify-between gap-2 border-b border-border shrink-0", compact ? "px-3 py-2.5" : "p-4")}>
-        <div className={cn("flex items-start justify-between gap-3 min-w-0", compact ? "w-full" : "w-full sm:w-auto")}>
-          <div className="flex items-start gap-3 min-w-0">
-            <FlagImage flag={country.flag} size="lg" className="rounded shadow shrink-0 mt-0.5" />
-            <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <h2 className="font-display text-xl sm:text-2xl font-bold leading-tight">{country.nameJa}</h2>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <Badge variant="outline" className="text-[11px] font-medium px-2 py-0 shrink-0">
-                  {continentLabel(country.continent)}
-                </Badge>
-                <span className="text-xs text-muted-foreground leading-snug">{country.nameEn}</span>
-                {!compact && (
-                  <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[11px] font-mono text-muted-foreground shrink-0">
-                    ISO: {country.iso3}
-                  </span>
-                )}
+      <div className={cn("flex flex-wrap items-center justify-between gap-2 border-b border-border shrink-0", compact ? "px-3 py-2.5" : "p-4")}>
+        {!inSheet && (
+          <div className={cn("flex items-start justify-between gap-3 min-w-0", compact ? "w-full" : "w-full sm:w-auto")}>
+            <div className="flex items-start gap-3 min-w-0">
+              <FlagImage flag={country.flag} size="lg" className="rounded shadow shrink-0 mt-0.5" />
+              <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <h2 className="font-display text-xl sm:text-2xl font-bold leading-tight">{country.nameJa}</h2>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <Badge variant="outline" className="text-[11px] font-medium px-2 py-0 shrink-0">
+                    {continentLabel(country.continent)}
+                  </Badge>
+                  <span className="text-xs text-muted-foreground leading-snug">{country.nameEn}</span>
+                  {!compact && (
+                    <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[11px] font-mono text-muted-foreground shrink-0">
+                      ISO: {country.iso3}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
+
+            {/* compact時の詳細リンク（上揃え・押しやすい大きめボタン） */}
+            {compact && (
+              <Link
+                to="/country/$iso3"
+                params={{ iso3: country.iso3.toLowerCase() }}
+                className="inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-sm font-bold text-sky-600 dark:text-sky-400 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 transition-colors shrink-0 cursor-pointer ml-auto touch-manipulation"
+              >
+                <span>詳細</span>
+                <ExternalLink className="size-4" />
+              </Link>
+            )}
+          </div>
+        )}
+
+        <div className={cn("flex items-center gap-1.5 sm:gap-2", inSheet ? "w-full flex-nowrap justify-between" : "shrink-0")}>
+          <div className={cn("flex items-center min-w-0", inSheet ? "gap-1.5 flex-nowrap" : "gap-1.5 sm:gap-2")}>
+            {/* 学習済みにするボタン */}
+            <Button
+              size="sm"
+              variant={learned ? "default" : "outline"}
+              className={cn(
+                "shrink-0 whitespace-nowrap",
+                inSheet ? "h-8 px-2 text-[11px] gap-1" : "h-8.5 px-2.5 sm:px-3 text-xs sm:text-sm",
+              )}
+              onClick={() => toggleLearned(country.iso3)}
+            >
+              <Check className={inSheet ? "size-3.5" : "size-4"} />
+              <span>{learned ? "学習済み" : "学習済みにする"}</span>
+            </Button>
+
+            {/* 受験ポイントボタン */}
+            <Button
+              size="sm"
+              variant={activeTab === "exam" ? "default" : "outline"}
+              className={cn(
+                "font-semibold transition-all shadow-xs shrink-0 whitespace-nowrap",
+                inSheet ? "h-8 px-2 text-[11px] gap-1" : "h-8.5 px-2.5 sm:px-3 text-xs sm:text-sm gap-1.5",
+                activeTab === "exam"
+                  ? "bg-amber-500 hover:bg-amber-600 text-white border-transparent"
+                  : "text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-700/60 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+              )}
+              onClick={() => setActiveTab("exam")}
+            >
+              <GraduationCap className={inSheet ? "size-3.5" : "size-4"} />
+              <span>受験ポイント</span>
+            </Button>
+
+            {/* お気に入りボタン（アイコンのみ） */}
+            <Button
+              size="icon"
+              variant={favorite ? "secondary" : "outline"}
+              className={cn(
+                "shrink-0 transition-all",
+                inSheet ? "size-8" : "size-8.5",
+                favorite && "border-amber-400 dark:border-amber-600 bg-amber-500/15 text-amber-500 hover:bg-amber-500/25"
+              )}
+              onClick={() => toggleFavorite(country.iso3)}
+              title={favorite ? "お気に入り解除" : "お気に入りに追加"}
+              aria-label={favorite ? "お気に入り解除" : "お気に入りに追加"}
+            >
+              <BookmarkCheck className={cn(inSheet ? "size-3.5" : "size-4", favorite ? "fill-amber-500 text-amber-500" : "")} />
+            </Button>
           </div>
 
-          {/* compact時の詳細リンク（上揃え・押しやすい大きめボタン） */}
-          {compact && (
+          {/* モバイルシート時：枠なしのスリムな詳細リンクで横一列に収める */}
+          {inSheet && (
             <Link
               to="/country/$iso3"
               params={{ iso3: country.iso3.toLowerCase() }}
-              className="inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg text-sm font-bold text-sky-600 dark:text-sky-400 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 transition-colors shrink-0 cursor-pointer ml-auto touch-manipulation"
+              className="inline-flex items-center gap-0.5 h-8 px-1.5 rounded-md text-xs font-bold text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 active:scale-95 transition-all shrink-0 whitespace-nowrap cursor-pointer touch-manipulation"
             >
               <span>詳細</span>
-              <ExternalLink className="size-4" />
+              <ExternalLink className="size-3.5" />
             </Link>
           )}
-        </div>
-
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* 学習済みにするボタン */}
-          <Button
-            size="sm"
-            variant={learned ? "default" : "outline"}
-            className="h-8.5 px-2.5 sm:px-3 text-xs sm:text-sm shrink-0"
-            onClick={() => toggleLearned(country.iso3)}
-          >
-            <Check className="size-4" />
-            <span>{learned ? "学習済み" : "学習済みにする"}</span>
-          </Button>
-
-          {/* 受験ポイントボタン */}
-          <Button
-            size="sm"
-            variant={activeTab === "exam" ? "default" : "outline"}
-            className={cn(
-              "h-8.5 px-2.5 sm:px-3 text-xs sm:text-sm gap-1.5 font-semibold transition-all shadow-xs shrink-0",
-              activeTab === "exam"
-                ? "bg-amber-500 hover:bg-amber-600 text-white border-transparent"
-                : "text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-700/60 hover:bg-amber-50 dark:hover:bg-amber-950/40"
-            )}
-            onClick={() => setActiveTab("exam")}
-          >
-            <GraduationCap className="size-4" />
-            <span>受験ポイント</span>
-          </Button>
-
-          {/* お気に入りボタン（アイコンのみ） */}
-          <Button
-            size="icon"
-            variant={favorite ? "secondary" : "outline"}
-            className={cn(
-              "size-8.5 shrink-0 transition-all",
-              favorite && "border-amber-400 dark:border-amber-600 bg-amber-500/15 text-amber-500 hover:bg-amber-500/25"
-            )}
-            onClick={() => toggleFavorite(country.iso3)}
-            title={favorite ? "お気に入り解除" : "お気に入りに追加"}
-            aria-label={favorite ? "お気に入り解除" : "お気に入りに追加"}
-          >
-            <BookmarkCheck className={cn("size-4", favorite ? "fill-amber-500 text-amber-500" : "")} />
-          </Button>
         </div>
       </div>
 

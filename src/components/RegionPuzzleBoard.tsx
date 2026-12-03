@@ -6,6 +6,7 @@ import type { Feature, FeatureCollection, Geometry } from "geojson";
 import type { GeometryCollection, Topology } from "topojson-specification";
 import {
   Check,
+  ChevronUp,
   Clock,
   Eye,
   EyeOff,
@@ -15,10 +16,14 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Search,
   Sparkles,
   Star,
   Target,
   Trophy,
+  Volume2,
+  VolumeX,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -38,6 +43,8 @@ type SubMode = "all" | "east" | "west";
 
 type Props = {
   config: CountryRegionConfig;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
 };
 
 type PieceGeom = {
@@ -142,7 +149,7 @@ function playSound(type: "snap" | "wrong" | "clear", combo = 1) {
   }
 }
 
-export function RegionPuzzleBoard({ config }: Props) {
+export function RegionPuzzleBoard({ config, soundEnabled = true, onToggleSound }: Props) {
   const country = byIso3(config.countryIso3);
   const isMobile = useIsMobile();
   const recordPuzzleClear = useProgress((s) => s.recordPuzzleClear);
@@ -167,12 +174,22 @@ export function RegionPuzzleBoard({ config }: Props) {
   const [wrongFeedbackId, setWrongFeedbackId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: "ok" | "ng"; text: string; subId?: string } | null>(null);
   const [detailSubId, setDetailSubId] = useState<string | null>(null);
+  const [mobilePiecesSheetOpen, setMobilePiecesSheetOpen] = useState(false);
+  const [pieceSearchQuery, setPieceSearchQuery] = useState("");
 
-  // ズーム・パン
+  // ズーム・パン・2本指ピンチ
   const [mapZoom, setMapZoom] = useState(1);
   const [mapPan, setMapPan] = useState({ x: 0, y: 0 });
   const boardSvgRef = useRef<SVGSVGElement | null>(null);
   const boardPanRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
+  const boardPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const boardPinchRef = useRef<{
+    initialDistance: number;
+    initialZoom: number;
+    initialPan: { x: number; y: number };
+    initialCenter: { x: number; y: number };
+  } | null>(null);
+  const suppressBoardClickRef = useRef(false);
 
   // ドラッグ＆ドロップ
   const [dragging, setDragging] = useState<DragState | null>(null);
@@ -378,7 +395,7 @@ export function RegionPuzzleBoard({ config }: Props) {
 
     if (remaining.length === 0) {
       setIsCleared(true);
-      playSound("clear");
+      if (soundEnabled) playSound("clear");
       const stars = mistakes <= 2 ? 3 : mistakes <= 8 ? 2 : 1;
       const label =
         subMode === "all"
@@ -394,7 +411,7 @@ export function RegionPuzzleBoard({ config }: Props) {
         pieceCount: targetSubdivisions.length,
       });
       setIsNewBest(nb);
-    } else {
+    } else if (soundEnabled) {
       playSound("snap", nextCombo);
     }
   };
@@ -403,7 +420,7 @@ export function RegionPuzzleBoard({ config }: Props) {
     setHasStarted(true);
     setMistakes((m) => m + 1);
     setCombo(0);
-    playSound("wrong");
+    if (soundEnabled) playSound("wrong");
     setToast({
       type: "ng",
       text: clickedName ? `そこは ${clickedName} です！` : "位置が違います！もう一度チャレンジ",
@@ -544,7 +561,7 @@ export function RegionPuzzleBoard({ config }: Props) {
           isHintTarget && "animate-pulse",
         )}
         onClick={() => {
-          if (boardPanRef.current?.moved) return;
+          if (boardPanRef.current?.moved || suppressBoardClickRef.current) return;
           handleBoardSocketClick(piece);
         }}
       />
@@ -698,6 +715,23 @@ export function RegionPuzzleBoard({ config }: Props) {
                 >
                   {blindMode ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                 </button>
+
+                {onToggleSound && (
+                  <button
+                    type="button"
+                    onClick={onToggleSound}
+                    aria-label={soundEnabled ? "効果音をオフにする" : "効果音をオンにする"}
+                    title={soundEnabled ? "効果音ON" : "効果音OFF"}
+                    className={cn(
+                      "lg:hidden size-8 rounded-lg flex items-center justify-center cursor-pointer active:scale-95 transition-all",
+                      soundEnabled
+                        ? "hover:bg-secondary text-sky-600 dark:text-sky-400"
+                        : "hover:bg-secondary text-muted-foreground/60",
+                    )}
+                  >
+                    {soundEnabled ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -893,7 +927,25 @@ export function RegionPuzzleBoard({ config }: Props) {
                   mapZoom > 1.01 ? "cursor-grab active:cursor-grabbing" : "",
                 )}
                 onPointerDown={(e) => {
-                  if (dragging || mapZoom <= 1.01) return;
+                  if (dragging) return;
+                  boardPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                  if (boardPointersRef.current.size === 2) {
+                    const pts = Array.from(boardPointersRef.current.values());
+                    const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+                    boardPinchRef.current = {
+                      initialDistance: Math.max(1, dist),
+                      initialZoom: mapZoom,
+                      initialPan: { ...mapPan },
+                      initialCenter: {
+                        x: (pts[0]!.x + pts[1]!.x) / 2,
+                        y: (pts[0]!.y + pts[1]!.y) / 2,
+                      },
+                    };
+                    boardPanRef.current = null;
+                    suppressBoardClickRef.current = true;
+                    return;
+                  }
+                  if (mapZoom <= 1.01) return;
                   boardPanRef.current = {
                     startX: e.clientX,
                     startY: e.clientY,
@@ -903,17 +955,77 @@ export function RegionPuzzleBoard({ config }: Props) {
                   };
                 }}
                 onPointerMove={(e) => {
+                  if (dragging) return;
+                  if (boardPointersRef.current.has(e.pointerId)) {
+                    boardPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                  }
+                  if (boardPointersRef.current.size === 2 && boardPinchRef.current && boardSvgRef.current) {
+                    const pts = Array.from(boardPointersRef.current.values());
+                    const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+                    const center = {
+                      x: (pts[0]!.x + pts[1]!.x) / 2,
+                      y: (pts[0]!.y + pts[1]!.y) / 2,
+                    };
+                    const pinch = boardPinchRef.current;
+                    const rawRatio = dist / Math.max(1, pinch.initialDistance);
+                    const boostedRatio = Math.pow(rawRatio, 1.3);
+                    const nextZoom = Math.max(
+                      1,
+                      Math.min(MAX_MAP_ZOOM, Math.round(pinch.initialZoom * boostedRatio * 100) / 100),
+                    );
+                    const rect = boardSvgRef.current.getBoundingClientRect();
+                    const scaleX = BOARD_W / Math.max(1, rect.width);
+                    const scaleY = BOARD_H / Math.max(1, rect.height);
+                    const dx = (center.x - pinch.initialCenter.x) * scaleX;
+                    const dy = (center.y - pinch.initialCenter.y) * scaleY;
+                    setMapZoom(nextZoom);
+                    if (nextZoom <= 1.02) {
+                      setMapPan({ x: 0, y: 0 });
+                    } else {
+                      const focalX = (pinch.initialCenter.x - (rect.left + rect.width / 2)) * scaleX;
+                      const focalY = (pinch.initialCenter.y - (rect.top + rect.height / 2)) * scaleY;
+                      const ratioZ = nextZoom / pinch.initialZoom;
+                      setMapPan({
+                        x: pinch.initialPan.x * ratioZ + dx + focalX * (1 - ratioZ),
+                        y: pinch.initialPan.y * ratioZ + dy + focalY * (1 - ratioZ),
+                      });
+                    }
+                    suppressBoardClickRef.current = true;
+                    return;
+                  }
                   const p = boardPanRef.current;
                   if (!p) return;
                   const dx = e.clientX - p.startX;
                   const dy = e.clientY - p.startY;
-                  if (Math.abs(dx) > 4 || Math.abs(dy) > 4) p.moved = true;
-                  if (p.moved) setMapPan({ x: p.origX + dx, y: p.origY + dy });
+                  if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+                    p.moved = true;
+                    suppressBoardClickRef.current = true;
+                  }
+                  if (p.moved && boardSvgRef.current) {
+                    const rect = boardSvgRef.current.getBoundingClientRect();
+                    const sx = BOARD_W / Math.max(1, rect.width);
+                    const sy = BOARD_H / Math.max(1, rect.height);
+                    setMapPan({ x: p.origX + dx * sx, y: p.origY + dy * sy });
+                  }
                 }}
-                onPointerUp={() => {
+                onPointerUp={(e) => {
+                  boardPointersRef.current.delete(e.pointerId);
+                  if (boardPointersRef.current.size < 2) boardPinchRef.current = null;
+                  boardPanRef.current = null;
+                  if (suppressBoardClickRef.current) {
+                    window.setTimeout(() => {
+                      suppressBoardClickRef.current = false;
+                    }, 60);
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  boardPointersRef.current.delete(e.pointerId);
+                  if (boardPointersRef.current.size < 2) boardPinchRef.current = null;
                   boardPanRef.current = null;
                 }}
                 onPointerLeave={() => {
+                  boardPointersRef.current.clear();
+                  boardPinchRef.current = null;
                   boardPanRef.current = null;
                 }}
               >
@@ -955,10 +1067,48 @@ export function RegionPuzzleBoard({ config }: Props) {
           </div>
         </div>
 
-        {/* 右／下：ピース一覧パネル（世界パズルと完全統一：ドラッグ＆タップ両対応） */}
-        <div className="shrink-0 lg:col-span-4 lg:h-[636px] surface-card p-2 sm:p-3 flex flex-col overflow-hidden">
-          <div className="shrink-0 space-y-2 mb-1.5 lg:mb-2">
-            <div className="flex items-center justify-between gap-2">
+        {/* 右／下：モバイルは1段特大カルーセル、PCは地図と同高のグリッド一覧（世界パズルと完全統一） */}
+        <div className="relative shrink-0 lg:col-span-4 lg:h-[636px] surface-card p-1.5 sm:p-2.5 lg:p-3 flex flex-col gap-1.5 lg:gap-2 overflow-hidden">
+          {/* モバイル用：カルーセルタイトル＋一覧表示（上向き矢印）ボタン */}
+          <div className="flex lg:hidden items-center justify-between gap-2 px-1 pt-0.5 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Target className="size-3.5 text-sky-500 shrink-0" />
+              <h2 className="font-display text-xs font-bold text-foreground shrink-0">
+                ピース一覧
+              </h2>
+              <span className="text-[11px] font-bold text-muted-foreground shrink-0 tabular-nums">
+                (残り{unplacedPieces.length})
+              </span>
+            </div>
+
+            {unplacedPieces.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setMobilePiecesSheetOpen(true)}
+                aria-label="ピース一覧を開く"
+                title="ピース一覧を開く"
+                className="size-7 rounded-full bg-secondary/80 border border-border/70 text-foreground hover:bg-secondary flex items-center justify-center cursor-pointer active:scale-95 transition-all shrink-0 touch-manipulation"
+              >
+                <ChevronUp className="size-4 stroke-[2.4]" />
+              </button>
+            )}
+          </div>
+
+          {/* モバイル用：ヒント発動時のみ表示する1行エリア＆庁所在地バー */}
+          {activePiece && !isCleared && hintLevel >= 1 && (
+            <div className="lg:hidden rounded-xl border border-amber-500/30 bg-amber-500/12 px-2.5 py-1 text-[11px] text-amber-800 dark:text-amber-300 font-medium flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <span className="shrink-0 font-bold">
+                🗺️ {getBlockLabel(config, activePiece.sub.blockId)}地方
+              </span>
+              <span className="text-amber-900/80 dark:text-amber-200/90 whitespace-nowrap">
+                📍 {config.capitalLabel}: {activePiece.sub.capital}
+              </span>
+            </div>
+          )}
+
+          {/* PC・タブレット横用トレイヘッダー */}
+          <div className="hidden lg:block space-y-2">
+            <div className="flex items-center justify-between gap-2 min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Target className="size-4 text-sky-500 shrink-0" />
                 <h2 className="font-display text-sm font-bold text-foreground shrink-0">ピース一覧</h2>
@@ -967,7 +1117,7 @@ export function RegionPuzzleBoard({ config }: Props) {
                 </span>
               </div>
 
-              <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 {activePiece && !isCleared && (
                   <button
                     type="button"
@@ -1017,15 +1167,16 @@ export function RegionPuzzleBoard({ config }: Props) {
           </div>
 
           {unplacedPieces.length === 0 ? (
-            <div className="py-6 text-center space-y-1 flex-1 flex flex-col items-center justify-center">
+            <div className="py-4 text-center space-y-1 flex-1 flex flex-col items-center justify-center">
               <Check className="size-6 text-emerald-500 mx-auto" />
               <p className="text-xs font-bold text-foreground">すべてのピースを配置しました！</p>
             </div>
           ) : (
-            <div className="flex items-center lg:items-stretch lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:content-start gap-2 overflow-x-auto lg:overflow-x-visible lg:flex-1 lg:min-h-0 lg:overflow-y-auto px-0.5 py-1 lg:py-0 lg:pr-1 touch-pan-x lg:touch-pan-y [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+            <div className="flex items-center lg:items-stretch lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:content-start gap-2 overflow-x-auto lg:overflow-x-visible lg:flex-1 lg:min-h-0 lg:overflow-y-auto px-1 lg:px-0 py-1 lg:py-0 lg:pr-1 touch-pan-x lg:touch-pan-y [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
               {unplacedPieces.map((piece) => {
                 const isSelected = activePiece?.sub.id === piece.sub.id;
                 const isWrong = wrongFeedbackId === piece.sub.id;
+                const isBeingDragged = dragging?.id === piece.sub.id;
                 const fillColor = getBlockColor(config, piece.sub.blockId);
 
                 return (
@@ -1041,16 +1192,25 @@ export function RegionPuzzleBoard({ config }: Props) {
                       }
                     }}
                     className={cn(
-                      "shrink-0 w-24 lg:w-auto flex flex-col items-center justify-between rounded-xl border p-2 transition-all cursor-grab active:cursor-grabbing select-none touch-none",
-                      isWrong
-                        ? "border-rose-500 bg-rose-500/10"
-                        : isSelected
-                          ? "border-sky-500 bg-sky-500/10 ring-2 ring-sky-500/20 shadow-xs"
-                          : "border-border/70 bg-card hover:border-sky-500/50 hover:bg-secondary/40",
+                      "group relative flex flex-col items-center justify-between rounded-2xl lg:rounded-xl border transition-all duration-200 cursor-grab active:cursor-grabbing select-none touch-pan-x lg:touch-pan-y lg:w-auto shrink-0",
+                      isSelected
+                        ? "w-[136px] sm:w-[148px] p-2 lg:p-1.5 -translate-y-0.5 lg:translate-y-0"
+                        : "w-[106px] sm:w-[116px] p-1.5 opacity-70 scale-[0.94] lg:opacity-100 lg:scale-100",
+                      isBeingDragged && "opacity-35 scale-95",
+                      isWrong && "border-destructive bg-destructive/15 animate-bounce",
+                      isSelected && !isWrong
+                        ? "border-sky-500 bg-sky-500/12 ring-2 ring-sky-400/35 shadow-md lg:shadow-xs"
+                        : "border-border/70 bg-secondary/40 hover:bg-secondary/80 hover:border-border",
                     )}
                   >
-                    <div className="size-14 flex items-center justify-center pointer-events-none">
-                      <svg viewBox="0 0 100 100" className="size-full">
+                    {/* 都道府県のシルエットSVG（選択中のピースが大きく浮き上がる） */}
+                    <div
+                      className={cn(
+                        "w-full flex items-center justify-center transition-all duration-200 pointer-events-none",
+                        isSelected ? "h-16 sm:h-17 lg:h-16" : "h-12 sm:h-13 lg:h-16",
+                      )}
+                    >
+                      <svg viewBox="0 0 100 100" className="h-full w-auto max-w-full">
                         <path
                           d={piece.thumbPath}
                           fill={fillColor}
@@ -1062,7 +1222,12 @@ export function RegionPuzzleBoard({ config }: Props) {
                     </div>
                     <div className="w-full mt-1 pt-1 border-t border-border/50 text-center pointer-events-none">
                       {!blindMode ? (
-                        <span className="text-[11px] font-bold text-foreground truncate block">
+                        <span
+                          className={cn(
+                            "font-bold text-foreground truncate block",
+                            isSelected ? "text-xs lg:text-[11px]" : "text-[11px]",
+                          )}
+                        >
                           {piece.sub.nameJa}
                         </span>
                       ) : (
@@ -1139,6 +1304,105 @@ export function RegionPuzzleBoard({ config }: Props) {
             <div className="w-0.5 h-8 bg-gradient-to-b from-sky-400/80 to-transparent mt-0.5" />
           )}
         </div>
+      )}
+
+      {/* モバイル向け：未配置ピース一覧ボトムシート（上矢印ボタンで展開） */}
+      {isMobile && (
+        <Drawer open={mobilePiecesSheetOpen} onOpenChange={setMobilePiecesSheetOpen}>
+          <DrawerContent className="max-h-[84dvh]">
+            <div className="flex flex-col max-h-[78dvh]">
+              <div className="flex items-center justify-between border-b border-border/60 px-4 py-2.5">
+                <div className="flex items-center gap-1.5 text-sm font-extrabold text-foreground">
+                  <Target className="size-4 text-sky-500" />
+                  <span>未配置ピース一覧（残り{unplacedPieces.length}）</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobilePiecesSheetOpen(false)}
+                  aria-label="閉じる"
+                  className="rounded-full p-1 text-muted-foreground hover:bg-muted"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+
+              {!blindMode && (
+                <div className="px-4 py-2 border-b border-border/40">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                    <input
+                      type="text"
+                      value={pieceSearchQuery}
+                      onChange={(e) => setPieceSearchQuery(e.target.value)}
+                      placeholder={`${config.unitLabel}名で検索...`}
+                      className="h-9 w-full rounded-full border border-border bg-muted/40 pl-9 pr-8 text-base sm:text-xs focus:border-sky-500 focus:bg-background focus:outline-none"
+                    />
+                    {pieceSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setPieceSearchQuery("")}
+                        aria-label="クリア"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto p-3">
+                <div className="grid grid-cols-3 gap-2">
+                  {unplacedPieces
+                    .filter((p) => {
+                      const q = pieceSearchQuery.trim().toLowerCase();
+                      if (!q || blindMode) return true;
+                      return (
+                        p.sub.nameJa.toLowerCase().includes(q) ||
+                        p.sub.nameEn.toLowerCase().includes(q) ||
+                        (p.sub.kana ?? "").includes(q)
+                      );
+                    })
+                    .map((piece) => {
+                      const isSelected = activePiece?.sub.id === piece.sub.id;
+                      return (
+                        <button
+                          key={piece.sub.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedId(piece.sub.id);
+                            setHintLevel(0);
+                            setMobilePiecesSheetOpen(false);
+                          }}
+                          className={cn(
+                            "flex flex-col items-center justify-between rounded-xl border p-2 transition-colors cursor-pointer touch-manipulation",
+                            isSelected
+                              ? "border-sky-500 bg-sky-500/12 ring-2 ring-sky-500/20"
+                              : "border-border/70 bg-card active:bg-secondary",
+                          )}
+                        >
+                          <div className="size-16 flex items-center justify-center">
+                            <svg viewBox="0 0 100 100" className="size-full">
+                              <path
+                                d={piece.thumbPath}
+                                fill={getBlockColor(config, piece.sub.blockId)}
+                                stroke="#0f172a"
+                                strokeWidth={1.3}
+                                vectorEffect="non-scaling-stroke"
+                              />
+                            </svg>
+                          </div>
+                          <span className="mt-1 w-full border-t border-border/50 pt-1 text-center text-[11px] font-bold text-foreground truncate">
+                            {blindMode ? (isSelected ? "選択中" : "選ぶ") : piece.sub.nameJa}
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
+          </DrawerContent>
+        </Drawer>
       )}
 
       {/* 詳細パネル：モバイルは下から Drawer、PC・タブレットは右から Sheet でその場表示 */}

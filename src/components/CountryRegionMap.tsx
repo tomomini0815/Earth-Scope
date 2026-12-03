@@ -71,10 +71,18 @@ export function CountryRegionMap({
   const [topoData, setTopoData] = useState<Topology | null>(null);
   const [loadError, setLoadError] = useState(false);
 
-  // ズーム・パン状態
+  // ズーム・パン・2本指ピンチ状態
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    initialDistance: number;
+    initialZoom: number;
+    initialPan: { x: number; y: number };
+    initialCenter: { x: number; y: number };
+  } | null>(null);
+  const suppressClickRef = useRef(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   useEffect(() => {
@@ -176,6 +184,26 @@ export function CountryRegionMap({
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // 2本指ピンチズーム開始
+    if (pointersRef.current.size === 2) {
+      const pts = Array.from(pointersRef.current.values());
+      const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+      pinchRef.current = {
+        initialDistance: Math.max(1, dist),
+        initialZoom: zoom,
+        initialPan: { ...pan },
+        initialCenter: {
+          x: (pts[0]!.x + pts[1]!.x) / 2,
+          y: (pts[0]!.y + pts[1]!.y) / 2,
+        },
+      };
+      dragRef.current = null;
+      suppressClickRef.current = true;
+      return;
+    }
+
     if (zoom <= 1.01) return;
     dragRef.current = {
       startX: e.clientX,
@@ -187,20 +215,76 @@ export function CountryRegionMap({
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // 2本指ピンチイン／ピンチアウト（中点フォーカスパン補正付き）
+    if (pointersRef.current.size === 2 && pinchRef.current && svgRef.current) {
+      const pts = Array.from(pointersRef.current.values());
+      const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y);
+      const center = {
+        x: (pts[0]!.x + pts[1]!.x) / 2,
+        y: (pts[0]!.y + pts[1]!.y) / 2,
+      };
+      const pinch = pinchRef.current;
+      const rawRatio = dist / Math.max(1, pinch.initialDistance);
+      const boostedRatio = Math.pow(rawRatio, 1.3);
+      const nextZoom = Math.max(1, Math.min(8, Math.round(pinch.initialZoom * boostedRatio * 100) / 100));
+
+      const rect = svgRef.current.getBoundingClientRect();
+      const scaleX0 = width / Math.max(1, rect.width);
+      const scaleY0 = height / Math.max(1, rect.height);
+      const dx = (center.x - pinch.initialCenter.x) * scaleX0;
+      const dy = (center.y - pinch.initialCenter.y) * scaleY0;
+
+      setZoom(nextZoom);
+      if (nextZoom <= 1.02) {
+        setPan({ x: 0, y: 0 });
+      } else {
+        const focalX = (pinch.initialCenter.x - (rect.left + rect.width / 2)) * scaleX0;
+        const focalY = (pinch.initialCenter.y - (rect.top + rect.height / 2)) * scaleY0;
+        const ratioZ = nextZoom / pinch.initialZoom;
+        setPan({
+          x: pinch.initialPan.x * ratioZ + dx + focalX * (1 - ratioZ),
+          y: pinch.initialPan.y * ratioZ + dy + focalY * (1 - ratioZ),
+        });
+      }
+      suppressClickRef.current = true;
+      return;
+    }
+
     const d = dragRef.current;
     if (!d) return;
     const dx = e.clientX - d.startX;
     const dy = e.clientY - d.startY;
     if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
       d.moved = true;
+      suppressClickRef.current = true;
     }
-    if (d.moved) {
-      setPan({ x: d.origX + dx, y: d.origY + dy });
+    if (d.moved && svgRef.current) {
+      const rect = svgRef.current.getBoundingClientRect();
+      const sx = width / Math.max(1, rect.width);
+      const sy = height / Math.max(1, rect.height);
+      setPan({ x: d.origX + dx * sx, y: d.origY + dy * sy });
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e?: React.PointerEvent<SVGSVGElement>) => {
+    if (e) {
+      pointersRef.current.delete(e.pointerId);
+    } else {
+      pointersRef.current.clear();
+    }
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
     dragRef.current = null;
+    if (suppressClickRef.current) {
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 60);
+    }
   };
 
   const resetView = () => {
@@ -250,7 +334,7 @@ export function CountryRegionMap({
         onMouseEnter={() => onHover(sub)}
         onMouseLeave={() => onHover(undefined)}
         onClick={() => {
-          if (dragRef.current?.moved) return;
+          if (dragRef.current?.moved || suppressClickRef.current) return;
           onSelect(sub);
         }}
         onKeyDown={(e) => {
@@ -330,8 +414,8 @@ export function CountryRegionMap({
         </button>
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.min(4, +(z * 1.35).toFixed(2)))}
-          disabled={zoom >= 4}
+          onClick={() => setZoom((z) => Math.min(8, +(z * 1.35).toFixed(2)))}
+          disabled={zoom >= 8}
           aria-label="地図を拡大"
           title="地図を拡大"
           className={cn(
@@ -428,12 +512,13 @@ export function CountryRegionMap({
           viewBox={`0 0 ${width} ${height}`}
           preserveAspectRatio="xMidYMid meet"
           className={cn(
-            "block w-full h-full touch-manipulation",
+            "block w-full h-full touch-none",
             zoom > 1.01 ? "cursor-grab active:cursor-grabbing" : "",
           )}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
           onPointerLeave={() => {
             handlePointerUp();
             onHover(undefined);

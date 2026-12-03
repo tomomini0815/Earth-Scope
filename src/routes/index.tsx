@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CountryDetail } from "@/components/CountryDetail";
 import { CountryDirectory } from "@/components/CountryDirectory";
 import { FlagImage } from "@/components/FlagImage";
+import { MobileSnapSheet, type SheetSnap } from "@/components/MobileSnapSheet";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import { WorldMap } from "@/components/WorldMap";
@@ -71,7 +72,6 @@ export const Route = createFileRoute("/")({
 });
 
 type FilterType = ContinentId | "all" | "microstates" | "visited";
-type SheetSnap = "peek" | "half" | "full" | "max";
 
 function Index() {
   const navigate = useNavigate();
@@ -80,11 +80,8 @@ function Index() {
   const [hoveredMapId, setHoveredMapId] = useState<string | undefined>();
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>("peek");
   const [sheetTab, setSheetTab] = useState<string>("basic");
-  const [sheetDragOffset, setSheetDragOffset] = useState(0);
-  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
 
   const mapSectionRef = useRef<HTMLDivElement | null>(null);
-  const sheetDragRef = useRef<{ startY: number; startTime: number } | null>(null);
 
   const learned = useProgress((s) => s.learned);
   const visited = useProgress((s) => s.visited ?? []);
@@ -135,54 +132,15 @@ function Index() {
     }
   };
 
-  const handleSheetPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    sheetDragRef.current = { startY: e.clientY, startTime: Date.now() };
-    setIsDraggingSheet(true);
-    setSheetDragOffset(0);
-  };
-
-  const handleSheetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const ds = sheetDragRef.current;
-    if (!ds) return;
-    setSheetDragOffset(e.clientY - ds.startY);
-  };
-
-  const handleSheetPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const ds = sheetDragRef.current;
-    sheetDragRef.current = null;
-    setIsDraggingSheet(false);
-    setSheetDragOffset(0);
-    if (!ds) return;
-
-    const dy = e.clientY - ds.startY;
-    const elapsed = Math.max(1, Date.now() - ds.startTime);
-    const velocity = dy / elapsed;
-
-    if (Math.abs(dy) < 10) {
-      setSheetSnap((cur) => {
-        const next: SheetSnap =
-          cur === "peek" ? "half" : cur === "half" ? "full" : cur === "full" ? "max" : "peek";
-        if (next === "half") window.setTimeout(scrollToMapFocus, 40);
-        if (next === "peek") window.scrollTo({ top: 0, behavior: "smooth" });
-        return next;
-      });
-      return;
-    }
-
-    if (dy < -45 || velocity < -0.35) {
-      setSheetSnap((cur) => {
-        const next: SheetSnap = cur === "peek" ? "half" : cur === "half" ? "full" : "max";
-        if (next === "half") window.setTimeout(scrollToMapFocus, 40);
-        return next;
-      });
-    } else if (dy > 45 || velocity > 0.35) {
-      setSheetSnap((cur) => {
-        const next: SheetSnap = cur === "max" ? "full" : cur === "full" ? "half" : "peek";
-        if (next === "peek") window.scrollTo({ top: 0, behavior: "smooth" });
-        return next;
-      });
-    }
+  const handleSheetSnapChange = (next: SheetSnap) => {
+    setSheetSnap((cur) => {
+      if (cur === "peek" && next !== "peek") {
+        window.setTimeout(scrollToMapFocus, 40);
+      } else if (next === "peek") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+      return next;
+    });
   };
 
   const majorCountries = useMemo(() => {
@@ -603,42 +561,28 @@ function Index() {
       </main>
       <SiteFooter />
 
-      {/* モバイル向け：Google Maps 型 3段階スナップ・ボトムシート（背景暗転なし・世界地図を直接操作可能） */}
+      {/* モバイル向け：Google Maps 型 4段階スナップ・ボトムシート（GPU滑らかドラッグ＆フリック対応） */}
       {isMobile && selected && (
-        <div
-          className={cn(
-            "fixed inset-x-0 z-30 flex flex-col rounded-t-2xl border-t border-border/80 bg-background/98 shadow-[0_-8px_30px_rgba(0,0,0,0.14)] backdrop-blur-xl",
-            !isDraggingSheet && "transition-[height] duration-300 ease-out",
-          )}
-          style={{
-            bottom: "calc(3.5rem + env(safe-area-inset-bottom, 0px))",
-            height:
-              sheetSnap === "peek"
-                ? "auto"
-                : sheetSnap === "half"
-                  ? "47dvh"
-                  : sheetSnap === "full"
-                    ? "66dvh"
-                    : "calc(100dvh - 4rem)",
-            minHeight: sheetSnap === "peek" ? "64px" : undefined,
-            transform: isDraggingSheet ? `translateY(${Math.max(-140, Math.min(180, sheetDragOffset))}px)` : undefined,
-          }}
-        >
-          {/* ドラッグハンドルバー（上下スワイプまたはタップで peek / half / full 切替） */}
-          <div
-            onPointerDown={handleSheetPointerDown}
-            onPointerMove={handleSheetPointerMove}
-            onPointerUp={handleSheetPointerUp}
-            onPointerCancel={handleSheetPointerUp}
-            className="flex shrink-0 flex-col items-center justify-center px-3.5 pt-2 pb-1.5 cursor-grab active:cursor-grabbing touch-none select-none border-b border-border/40"
-          >
-            <div className="h-1 w-10 rounded-full bg-muted-foreground/35 mb-1.5" />
+        <MobileSnapSheet
+          snap={sheetSnap}
+          onSnapChange={handleSheetSnapChange}
+          autoExpandScrollTop={120}
+          header={
             <div className="flex w-full items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0 flex-1">
-                <FlagImage flag={selected.flag} size="xs" className="rounded-xs shrink-0 shadow-2xs" />
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <FlagImage
+                  flag={selected.flag}
+                  size="md"
+                  className="w-10 h-[27px] rounded shadow-xs shrink-0"
+                />
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-extrabold leading-snug text-foreground break-words">
-                    {selected.nameJa}
+                  <div className="flex items-baseline gap-1.5 flex-wrap">
+                    <span className="text-sm font-extrabold leading-snug text-foreground break-words">
+                      {selected.nameJa}
+                    </span>
+                    <span className="text-[10px] font-medium text-muted-foreground rounded border border-border/70 px-1.5 py-0 leading-tight shrink-0">
+                      {continentLabel(selected.continent)}
+                    </span>
                   </div>
                   <div className="text-[11px] leading-tight text-muted-foreground truncate">
                     首都: {selected.basic.capital}
@@ -652,8 +596,7 @@ function Index() {
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSheetSnap("half");
-                    window.setTimeout(scrollToMapFocus, 40);
+                    handleSheetSnapChange("half");
                   }}
                   className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-600 dark:text-sky-400 active:scale-95 transition-transform cursor-pointer touch-manipulation"
                 >
@@ -677,28 +620,16 @@ function Index() {
                 </button>
               )}
             </div>
-          </div>
-
-          {/* シート本体（half / full 時に国詳細パネルをスクロール表示：基本タブが見えたら自動で68%へ拡大） */}
-          {sheetSnap !== "peek" && (
-            <div
-              onScroll={(e) => {
-                if (sheetSnap === "half" && e.currentTarget.scrollTop > 120) {
-                  setSheetSnap("full");
-                }
-              }}
-              className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
-            >
-              <CountryDetail
-                country={selected}
-                compact
-                inSheet
-                activeTab={sheetTab}
-                onTabChange={setSheetTab}
-              />
-            </div>
-          )}
-        </div>
+          }
+        >
+          <CountryDetail
+            country={selected}
+            compact
+            inSheet
+            activeTab={sheetTab}
+            onTabChange={setSheetTab}
+          />
+        </MobileSnapSheet>
       )}
     </div>
   );

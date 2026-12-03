@@ -93,49 +93,51 @@ export function RegionDetailPanel({
         </div>
       )}
 
-      <div className={cn("px-3.5 pt-3 pb-4 space-y-3", !inSheet && "flex-1 overflow-y-auto")}>
-        {/* ヘッダー */}
+      <div className={cn("px-3.5 pb-4 space-y-3", inSheet ? "pt-2.5" : "pt-3 flex-1 overflow-y-auto")}>
+        {/* ヘッダー（モバイルシート時は上部ドラッグバーと重複するためタイトル行を省略） */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-baseline gap-1.5 flex-wrap">
-                <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-foreground leading-tight">
-                  {subdivision.nameJa}
-                </h2>
-                <span className="text-[11px] font-medium text-muted-foreground">{subdivision.nameEn}</span>
+          {!inSheet && (
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-baseline gap-1.5 flex-wrap">
+                  <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-foreground leading-tight">
+                    {subdivision.nameJa}
+                  </h2>
+                  <span className="text-[11px] font-medium text-muted-foreground">{subdivision.nameEn}</span>
+                </div>
+                <div className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-foreground/80">
+                  <MapPin className="size-3 text-sky-500 shrink-0" />
+                  <span>
+                    {config.capitalLabel}: {subdivision.capital}
+                  </span>
+                </div>
               </div>
-              <div className="mt-0.5 flex items-center gap-1 text-[11px] font-semibold text-foreground/80">
-                <MapPin className="size-3 text-sky-500 shrink-0" />
-                <span>
-                  {config.capitalLabel}: {subdivision.capital}
-                </span>
-              </div>
-            </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Badge
-                variant="secondary"
-                className="shrink-0 font-semibold text-[10px] px-2 py-0.5"
-                style={{
-                  backgroundColor: `${blockColor}22`,
-                  color: "var(--foreground)",
-                  borderColor: `${blockColor}55`,
-                }}
-              >
-                {blockLabel}
-              </Badge>
-              {onClose && (
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="閉じる"
-                  className="flex size-7 items-center justify-center rounded-full bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs active:scale-90 transition-transform cursor-pointer touch-manipulation"
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Badge
+                  variant="secondary"
+                  className="shrink-0 font-semibold text-[10px] px-2 py-0.5"
+                  style={{
+                    backgroundColor: `${blockColor}22`,
+                    color: "var(--foreground)",
+                    borderColor: `${blockColor}55`,
+                  }}
                 >
-                  <X className="size-4 stroke-[2.5]" />
-                </button>
-              )}
+                  {blockLabel}
+                </Badge>
+                {onClose && (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="閉じる"
+                    className="flex size-7 items-center justify-center rounded-full bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs active:scale-90 transition-transform cursor-pointer touch-manipulation"
+                  >
+                    <X className="size-4 stroke-[2.5]" />
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           <p className="text-xs leading-snug text-muted-foreground bg-muted/45 rounded-lg px-2.5 py-1.5 border border-border/50">
             {subdivision.tagline}

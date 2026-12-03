@@ -1758,7 +1758,11 @@ function PuzzlePage() {
 
         {/* 2. メイン領域：国内パズル選択時は RegionPuzzleBoard、それ以外は世界地図パズル */}
         {activeRegionConfig ? (
-          <RegionPuzzleBoard config={activeRegionConfig} />
+          <RegionPuzzleBoard
+            config={activeRegionConfig}
+            soundEnabled={soundEnabled}
+            onToggleSound={() => setSoundEnabled((s) => !s)}
+          />
         ) : (
         <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 gap-1.5 sm:gap-2.5 lg:gap-3 lg:items-stretch">
           {/* 左／上：大型白地図パズルボード */}
@@ -2610,21 +2614,16 @@ function PuzzlePage() {
                 ))}
               </svg>
 
-              {/* 初期表示時のみ地図左下に遊び方バッジ付き2行ガイド（省略なし・プレイ開始で自動消去） */}
+              {/* 初期表示時のみ地図左下に遊び方バッジ付き1行ガイド（プレイ開始で自動消去） */}
               {!isRunning && placedIso3s.size === 0 && !isCleared && (
                 <div className="pointer-events-none absolute bottom-1.5 left-1.5 lg:bottom-2.5 lg:left-2.5 max-w-[calc(100%-9.75rem)] lg:max-w-sm z-10 animate-in fade-in slide-in-from-bottom-1 duration-200">
-                  <div className="flex items-center sm:items-start gap-2 rounded-2xl bg-background/92 backdrop-blur-md border border-sky-500/30 px-2.5 py-1.5 shadow-md">
-                    <span className="inline-flex items-center rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300 px-1.5 py-0.5 text-[10px] font-extrabold shrink-0 sm:mt-0.5">
+                  <div className="flex items-center gap-2 rounded-2xl bg-background/92 backdrop-blur-md border border-sky-500/30 px-2.5 py-1.5 shadow-md">
+                    <span className="inline-flex items-center rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300 px-1.5 py-0.5 text-[10px] font-extrabold shrink-0">
                       遊び方
                     </span>
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-[11px] sm:text-xs font-extrabold leading-snug text-foreground">
-                        白枠をタップするかドラッグで配置
-                      </p>
-                      <p className="text-[10px] sm:text-[11px] font-medium leading-tight text-muted-foreground">
-                        配置開始でタイマーがスタートします
-                      </p>
-                    </div>
+                    <p className="text-[11px] sm:text-xs font-extrabold leading-snug text-foreground">
+                      白枠をタップするかドラッグで配置
+                    </p>
                   </div>
                 </div>
               )}
@@ -2718,18 +2717,58 @@ function PuzzlePage() {
 
           {/* 右／下：モバイルは1段特大カルーセル、PCは地図と同高のグリッド一覧 */}
           <div className="relative shrink-0 lg:col-span-4 lg:h-[636px] surface-card p-1.5 sm:p-2.5 lg:p-3 flex flex-col gap-1.5 lg:gap-2 overflow-hidden">
-            {/* モバイル用：カルーセル右上の一覧表示（上向き矢印）ボタン */}
-            {unplacedPieces.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setMobileSheetOpen(true)}
-                aria-label="ピース一覧を開く"
-                title="ピース一覧を開く"
-                className="lg:hidden absolute top-1.5 right-1.5 z-10 size-8 rounded-full bg-background/92 backdrop-blur-md border border-border/80 text-foreground hover:bg-secondary shadow-sm flex items-center justify-center cursor-pointer active:scale-95 transition-all"
-              >
-                <ChevronUp className="size-4.5 stroke-[2.4]" />
-              </button>
-            )}
+            {/* モバイル用：カルーセルタイトル＋小国ON/OFFスイッチ＋一覧表示（上向き矢印）ボタン */}
+            <div className="flex lg:hidden items-center justify-between gap-2 px-1 pt-0.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Target className="size-3.5 text-sky-500 shrink-0" />
+                <h2 className="font-display text-xs font-bold text-foreground shrink-0">
+                  ピース一覧
+                </h2>
+                <span className="text-[11px] font-bold text-muted-foreground shrink-0 tabular-nums">
+                  (残り{unplacedPieces.length})
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {canToggleMicrostates && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={includeMicrostates}
+                    onClick={() => startNewGame(stageId, !includeMicrostates)}
+                    title="シンガポール・モナコ・カリブ海・太平洋の島国など小国をパズルに含める"
+                    className="flex items-center gap-1.5 h-7 px-2 rounded-full bg-secondary/70 border border-border/60 cursor-pointer active:scale-95 transition-all shrink-0 touch-manipulation"
+                  >
+                    <span className="text-[11px] font-bold text-foreground">小国</span>
+                    <span
+                      className={cn(
+                        "relative inline-flex h-4 w-7 items-center rounded-full transition-colors",
+                        includeMicrostates ? "bg-cyan-500" : "bg-muted-foreground/30",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "inline-block size-3 rounded-full bg-white shadow-xs transition-transform",
+                          includeMicrostates ? "translate-x-3.5" : "translate-x-0.5",
+                        )}
+                      />
+                    </span>
+                  </button>
+                )}
+
+                {unplacedPieces.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheetOpen(true)}
+                    aria-label="ピース一覧を開く"
+                    title="ピース一覧を開く"
+                    className="size-7 rounded-full bg-secondary/80 border border-border/70 text-foreground hover:bg-secondary flex items-center justify-center cursor-pointer active:scale-95 transition-all shrink-0 touch-manipulation"
+                  >
+                    <ChevronUp className="size-4 stroke-[2.4]" />
+                  </button>
+                )}
+              </div>
+            </div>
             {/* モバイル用：ヒント発動時のみ表示する1行エリア＆隣接国バー */}
             {activePiece && !isCleared && hintLevel >= 1 && (
               <div className="lg:hidden rounded-xl border border-amber-500/30 bg-amber-500/12 px-2.5 py-1 text-[11px] text-amber-800 dark:text-amber-300 font-medium flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
